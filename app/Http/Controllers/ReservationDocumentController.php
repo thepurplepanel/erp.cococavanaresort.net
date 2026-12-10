@@ -15,21 +15,13 @@ class ReservationDocumentController extends Controller
     public function confirmation(Reservation $reservation): View
     {
         $branch = $this->currentBranch();
-        $reservation = $branch->reservations()
-            ->with([
-                'guest:id,first_name,last_name,email,phone',
-                'company:id,name',
-                'rooms.room:id,name,number',
-                'rooms.ratePlan:id,name',
-                'folios.payments',
-            ])
-            ->findOrFail($reservation->getKey());
-
-        abort_unless(in_array($reservation->status, [
-            ReservationStatus::Confirmed,
-            ReservationStatus::CheckedIn,
-            ReservationStatus::CheckedOut,
-        ], true), 404);
+        $reservation = $this->findPrintableReservation($branch, $reservation, [
+            'guest:id,first_name,last_name,email,phone',
+            'company:id,name',
+            'rooms.room:id,name,number',
+            'rooms.ratePlan:id,name',
+            'folios.payments',
+        ]);
 
         $payments = $reservation->folios
             ->flatMap(fn ($folio) => $folio->payments)
@@ -47,6 +39,46 @@ class ReservationDocumentController extends Controller
             'paidAmount' => $receivedAmount - $refundedAmount,
             'balanceDue' => $reservation->total_amount - $receivedAmount + $refundedAmount,
         ]);
+    }
+
+    public function registration(Reservation $reservation): View
+    {
+        $branch = $this->currentBranch();
+        $reservation = $this->findPrintableReservation($branch, $reservation, [
+            'guest:id,first_name,last_name,email,phone',
+            'company:id,name',
+            'rooms.room:id,name,number',
+            'rooms.ratePlan:id,name',
+            'rooms.guests:id,first_name,last_name',
+        ]);
+        $registeredGuests = $reservation->rooms
+            ->flatMap(fn ($room) => $room->guests)
+            ->unique('id')
+            ->values();
+
+        return view('pages.reservations.documents.registration', [
+            'branch' => $branch,
+            'reservation' => $reservation,
+            'registeredGuests' => $registeredGuests,
+        ]);
+    }
+
+    /**
+     * @param  array<int, string>  $relations
+     */
+    private function findPrintableReservation(Branch $branch, Reservation $reservation, array $relations): Reservation
+    {
+        $reservation = $branch->reservations()
+            ->with($relations)
+            ->findOrFail($reservation->getKey());
+
+        abort_unless(in_array($reservation->status, [
+            ReservationStatus::Confirmed,
+            ReservationStatus::CheckedIn,
+            ReservationStatus::CheckedOut,
+        ], true), 404);
+
+        return $reservation;
     }
 
     private function currentBranch(): Branch

@@ -42,6 +42,9 @@ class ReservationDocumentControllerTest extends TestCase
             'code' => 'RES-CONFIRMED-01',
             'check_in' => '2027-01-02',
             'check_out' => '2027-01-04',
+            'source' => 'website',
+            'adults' => 2,
+            'children' => 1,
             'total_amount' => 10_000,
             'deposit_required' => 5_000,
         ]);
@@ -49,6 +52,7 @@ class ReservationDocumentControllerTest extends TestCase
             'total_amount' => 10_000,
         ]);
         $reservationRoom->room()->update(['name' => 'Garden Room', 'number' => 'G-01']);
+        $reservationRoom->guests()->attach($guest->getKey(), ['is_primary' => true]);
         $folio = Folio::factory()->for($branch)->create([
             'reservation_id' => $reservation->getKey(),
             'guest_id' => $guest->getKey(),
@@ -78,7 +82,26 @@ class ReservationDocumentControllerTest extends TestCase
 
         $this->get(route('reservations'))
             ->assertOk()
-            ->assertSee(route('reservations.confirmation', $reservation), false);
+            ->assertSee(route('reservations.confirmation', $reservation), false)
+            ->assertSee(route('reservations.registration', $reservation), false);
+
+        $this->get(route('reservations.registration', $reservation))
+            ->assertOk()
+            ->assertSeeText('Registration Form')
+            ->assertSeeText('Booking Details')
+            ->assertSeeText('RES-CONFIRMED-01')
+            ->assertSeeText('Guest')
+            ->assertSeeText('January 2, 2027')
+            ->assertSeeText('2 Adults, 1 Kids')
+            ->assertSeeText('website')
+            ->assertSeeText('G-01')
+            ->assertSeeText('Garden Room')
+            ->assertSeeText('Guest List')
+            ->assertSeeText('Terms and Conditions')
+            ->assertSeeText('Pool Rules')
+            ->assertSeeText('Signature Over Printed Name')
+            ->assertSee('&lt;script&gt;alert(1)&lt;/script&gt;', false)
+            ->assertDontSee('<script>alert(1)</script>', false);
     }
 
     public function test_pending_reservation_cannot_be_printed_as_confirmed(): void
@@ -91,6 +114,8 @@ class ReservationDocumentControllerTest extends TestCase
 
         $this->actingAs($user)
             ->get(route('reservations.confirmation', $reservation))
+            ->assertNotFound();
+        $this->get(route('reservations.registration', $reservation))
             ->assertNotFound();
     }
 
@@ -105,6 +130,8 @@ class ReservationDocumentControllerTest extends TestCase
 
         $this->actingAs($user)
             ->get(route('reservations.confirmation', $reservation))
+            ->assertNotFound();
+        $this->get(route('reservations.registration', $reservation))
             ->assertNotFound();
     }
 
@@ -121,6 +148,19 @@ class ReservationDocumentControllerTest extends TestCase
         $this->actingAs($user)
             ->get(route('reservations.confirmation', $reservation))
             ->assertForbidden();
+        $this->get(route('reservations.registration', $reservation))
+            ->assertForbidden();
+    }
+
+    public function test_registration_form_redirects_unauthenticated_users_to_login(): void
+    {
+        $branch = Branch::factory()->create();
+        $reservation = Reservation::factory()->for($branch)->create([
+            'status' => ReservationStatus::Confirmed,
+        ]);
+
+        $this->get(route('reservations.registration', $reservation))
+            ->assertRedirect(route('login'));
     }
 
     /**
