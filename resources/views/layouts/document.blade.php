@@ -238,17 +238,19 @@
 
                 .document-sheet {
                     width: auto;
-                    min-height: 10.1in;
+                    min-height: 0;
                     margin: 0;
+                    display: block;
                     box-shadow: none;
                 }
 
                 .document-page-content {
+                    display: block;
                     padding: 0;
                 }
 
                 .document-body {
-                    padding-bottom: 1.5rem;
+                    padding-bottom: 0;
                 }
 
                 .document-keep-together,
@@ -262,6 +264,7 @@
                 }
 
                 .document-footer {
+                    margin-top: 2rem;
                     break-inside: avoid;
                     page-break-inside: avoid;
                 }
