@@ -95,22 +95,33 @@ new #[Layout('layouts.app')] class extends Component
         $this->today = now()->format('l, F j, Y');
         $this->userName = $user->name;
         $this->branchCount = $branches->count();
-        $this->teamMemberCount = User::query()
-            ->whereHas('branches', function (Builder $query) use ($branchIds): void {
-                $query->whereIn('branches.id', $branchIds);
-            })
-            ->distinct()
-            ->count('users.id');
-        $this->branchSettingCount = Setting::query()
-            ->whereIn('branch_id', $branchIds)
-            ->count();
-        $this->weeklyActivityCount = Activity::query()
-            ->whereIn('branch_id', $branchIds)
-            ->where('created_at', '>=', now()->startOfWeek())
-            ->count();
-        $this->permissionCount = Permission::query()
-            ->where('guard_name', 'web')
-            ->count();
+        if ($user->can('users.view')) {
+            $this->teamMemberCount = User::query()
+                ->whereHas('branches', function (Builder $query) use ($branchIds): void {
+                    $query->whereIn('branches.id', $branchIds);
+                })
+                ->distinct()
+                ->count('users.id');
+        }
+
+        if ($user->can('settings.view')) {
+            $this->branchSettingCount = Setting::query()
+                ->whereIn('branch_id', $branchIds)
+                ->count();
+        }
+
+        if ($user->can('activity-log.view')) {
+            $this->weeklyActivityCount = Activity::query()
+                ->whereIn('branch_id', $branchIds)
+                ->where('created_at', '>=', now()->startOfWeek())
+                ->count();
+        }
+
+        if ($user->can('roles.view')) {
+            $this->permissionCount = Permission::query()
+                ->where('guard_name', 'web')
+                ->count();
+        }
         $this->hasActiveBranch = $currentBranch !== null;
         $this->currentBranchName = $currentBranch?->name;
         $this->currentOrganizationName = $currentBranch?->organization?->name;
@@ -170,22 +181,24 @@ new #[Layout('layouts.app')] class extends Component
                 ->all();
         }
 
-        $this->recentActivities = Activity::query()
-            ->whereIn('branch_id', $branchIds)
-            ->with(['causer', 'branch:id,name'])
-            ->latest()
-            ->limit(5)
-            ->get()
-            ->map(fn (Activity $activity): array => [
-                'id' => $activity->id,
-                'actor' => $activity->causer?->name ?? 'System',
-                'event' => ucfirst(str_replace('_', ' ', $activity->event ?? 'updated')),
-                'subject' => class_basename($activity->subject_type ?? 'Workspace record'),
-                'branch' => $activity->branch?->name,
-                'datetime' => $activity->created_at?->toIso8601String() ?? '',
-                'timestamp' => $activity->created_at?->diffForHumans() ?? '',
-            ])
-            ->all();
+        if ($user->can('activity-log.view')) {
+            $this->recentActivities = Activity::query()
+                ->whereIn('branch_id', $branchIds)
+                ->with(['causer', 'branch:id,name'])
+                ->latest()
+                ->limit(5)
+                ->get()
+                ->map(fn (Activity $activity): array => [
+                    'id' => $activity->id,
+                    'actor' => $activity->causer?->name ?? 'System',
+                    'event' => ucfirst(str_replace('_', ' ', $activity->event ?? 'updated')),
+                    'subject' => class_basename($activity->subject_type ?? 'Workspace record'),
+                    'branch' => $activity->branch?->name,
+                    'datetime' => $activity->created_at?->toIso8601String() ?? '',
+                    'timestamp' => $activity->created_at?->diffForHumans() ?? '',
+                ])
+                ->all();
+        }
     }
 };
 ?>
@@ -215,12 +228,14 @@ new #[Layout('layouts.app')] class extends Component
                     </svg>
                     <span>{{ $today }}</span>
                 </div>
+                @can('activity-log.view')
                 <a href="#recent-activity" class="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-[var(--side)] transition hover:bg-white/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
                     Recent activity
                     <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M5 12h14M13 6l6 6-6 6"></path>
                     </svg>
                 </a>
+                @endcan
             </div>
         </div>
     </section>
@@ -351,6 +366,7 @@ new #[Layout('layouts.app')] class extends Component
                 </div>
             </article>
 
+            @can('users.view')
             <article class="flex flex-col gap-4 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-5 shadow-sm">
                 <div class="flex items-center justify-between">
                     <span class="text-sm font-medium text-[var(--muted)]">Team members</span>
@@ -367,7 +383,9 @@ new #[Layout('layouts.app')] class extends Component
                     <span class="pb-1 text-xs text-[var(--muted)]">With branch access</span>
                 </div>
             </article>
+            @endcan
 
+            @can('settings.view')
             <article class="flex flex-col gap-4 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-5 shadow-sm">
                 <div class="flex items-center justify-between">
                     <span class="text-sm font-medium text-[var(--muted)]">Branch settings</span>
@@ -383,7 +401,9 @@ new #[Layout('layouts.app')] class extends Component
                     <span class="pb-1 text-xs text-[var(--muted)]">Saved preferences</span>
                 </div>
             </article>
+            @endcan
 
+            @can('activity-log.view')
             <article class="flex flex-col gap-4 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-5 shadow-sm">
                 <div class="flex items-center justify-between">
                     <span class="text-sm font-medium text-[var(--muted)]">Activity this week</span>
@@ -398,10 +418,19 @@ new #[Layout('layouts.app')] class extends Component
                     <span class="pb-1 text-xs text-[var(--muted)]">Audited changes</span>
                 </div>
             </article>
+            @endcan
         </div>
     </section>
 
+    @if ($branchCount === 0)
+        <section class="flex flex-col gap-1 rounded-2xl border border-dashed border-[var(--line)] bg-[var(--card)] px-5 py-6 text-center" aria-labelledby="no-branch-title">
+            <h2 id="no-branch-title" class="text-sm font-semibold text-[var(--ink)]">No branch access yet</h2>
+            <p class="mx-auto max-w-md text-sm leading-6 text-[var(--muted)]">Ask an administrator to assign an active branch to your account to see its workspace activity.</p>
+        </section>
+    @endif
+
     <div class="grid grid-cols-1 gap-6 xl:grid-cols-3">
+        @can('activity-log.view')
         <section id="recent-activity" class="flex flex-col gap-5 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-5 shadow-sm sm:p-6 xl:col-span-2" aria-labelledby="recent-activity-title">
             <div class="flex items-start justify-between gap-4">
                 <div class="flex flex-col gap-1">
@@ -441,15 +470,17 @@ new #[Layout('layouts.app')] class extends Component
                             <circle cx="12" cy="12" r="9"></circle>
                         </svg>
                     </span>
-                    <p class="text-sm font-semibold text-[var(--ink)]">{{ $branchCount > 0 ? 'No activity yet' : 'No branch access yet' }}</p>
-                    <p class="max-w-md text-sm leading-6 text-[var(--muted)]">
-                        {{ $branchCount > 0 ? 'Audited workspace changes will appear here as your team works.' : 'Ask an administrator to assign an active branch to your account to see its workspace activity.' }}
-                    </p>
+                    <p class="text-sm font-semibold text-[var(--ink)]">No activity yet</p>
+                    <p class="max-w-md text-sm leading-6 text-[var(--muted)]">Audited workspace changes will appear here as your team works.</p>
                 </div>
             @endif
         </section>
+        @endcan
 
-        <aside class="flex flex-col gap-5 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-5 shadow-sm sm:p-6" aria-labelledby="workspace-status-title">
+        <aside @class([
+            'flex flex-col gap-5 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-5 shadow-sm sm:p-6',
+            'xl:col-span-3' => ! auth()->user()?->can('activity-log.view'),
+        ]) aria-labelledby="workspace-status-title">
             <div class="flex flex-col gap-1">
                 <h2 id="workspace-status-title" class="text-lg font-semibold text-[var(--ink)]">Workspace status</h2>
                 <p class="text-sm text-[var(--muted)]">Your resort foundation at a glance.</p>
@@ -466,10 +497,12 @@ new #[Layout('layouts.app')] class extends Component
                         {{ $branchCount > 0 ? 'Ready' : 'Needs setup' }}
                     </span>
                 </div>
+                @can('roles.view')
                 <div class="flex items-center justify-between gap-3 py-3">
                     <span class="text-sm text-[var(--muted)]">Permission rules</span>
                     <span class="text-sm font-semibold text-[var(--ink)]">{{ $permissionCount }}</span>
                 </div>
+                @endcan
                 <div class="flex items-center justify-between gap-3 py-3 last:pb-0">
                     <span class="text-sm text-[var(--muted)]">Audit history</span>
                     <span class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--pri-ink)]">

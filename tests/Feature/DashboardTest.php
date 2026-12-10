@@ -19,6 +19,17 @@ class DashboardTest extends TestCase
 {
     use RefreshDatabase;
 
+    private function grantBranchPermissions(User $user, Branch $branch, array $permissions): void
+    {
+        app(PermissionSeeder::class)->run();
+        setPermissionsTeamId($branch->getKey());
+        $user->givePermissionTo(Permission::query()
+            ->where('guard_name', 'web')
+            ->whereIn('name', $permissions)
+            ->get());
+        setPermissionsTeamId(null);
+    }
+
     public function test_dashboard_displays_only_the_current_users_workspace_summary(): void
     {
         $organization = Organization::factory()->create(['name' => 'Cococavana']);
@@ -29,6 +40,7 @@ class DashboardTest extends TestCase
         $user = User::factory()->create(['name' => 'Resort Admin']);
         $user->branches()->attach($branch);
         $user->switchToBranch($branch);
+        $this->grantBranchPermissions($user, $branch, ['users.view', 'settings.view', 'activity-log.view']);
 
         $teamMember = User::factory()->create(['name' => 'Front Desk']);
         $teamMember->branches()->attach($branch);
@@ -62,7 +74,37 @@ class DashboardTest extends TestCase
             ->assertSee('No branch access yet')
             ->assertSee('Ask an administrator to assign an active branch')
             ->assertSee('aria-label="Assigned branches: 0"', false)
-            ->assertSee('aria-label="Team members: 0"', false);
+            ->assertDontSee('aria-label="Team members', false);
+    }
+
+    public function test_dashboard_hides_metrics_the_user_lacks_permission_to_view(): void
+    {
+        $organization = Organization::factory()->create();
+        $branch = Branch::factory()->for($organization)->create(['is_active' => true]);
+        $user = User::factory()->create();
+        $user->branches()->attach($branch);
+        $user->switchToBranch($branch);
+        Setting::factory()->for($branch)->create(['key' => 'check_in_time']);
+
+        $this->actingAs($user)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('aria-label="Assigned branches: 1"', false)
+            ->assertDontSee('aria-label="Team members', false)
+            ->assertDontSee('aria-label="Branch settings', false)
+            ->assertDontSee('aria-label="Activity this week', false)
+            ->assertDontSee('Recent activity')
+            ->assertDontSee('Permission rules');
+
+        $this->grantBranchPermissions($user, $branch, ['settings.view', 'roles.view']);
+
+        $this->actingAs($user->fresh())
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('aria-label="Branch settings: 1"', false)
+            ->assertSee('Permission rules')
+            ->assertDontSee('aria-label="Team members', false)
+            ->assertDontSee('Recent activity');
     }
 
     public function test_dashboard_hides_front_desk_data_from_users_without_reservation_view_permission(): void
