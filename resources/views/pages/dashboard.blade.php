@@ -1,6 +1,10 @@
 <?php
 
+use App\Enums\ReservationStatus;
 use App\Models\Activity;
+use App\Models\Branch;
+use App\Models\Reservation;
+use App\Models\ReservationRoom;
 use App\Models\Setting;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -26,6 +30,18 @@ new #[Layout('layouts.app')] class extends Component
 
     public int $permissionCount = 0;
 
+    public bool $canViewReservations = false;
+
+    public int $arrivalsTodayCount = 0;
+
+    public int $inHouseCount = 0;
+
+    public int $departuresTodayCount = 0;
+
+    public int $availableRoomsTodayCount = 0;
+
+    public int $upcomingReservationCount = 0;
+
     public bool $hasActiveBranch = false;
 
     public ?string $currentBranchName = null;
@@ -44,6 +60,19 @@ new #[Layout('layouts.app')] class extends Component
      * }>
      */
     public array $recentActivities = [];
+
+    /**
+     * @var array<int, array{
+     *     id: int,
+     *     code: string,
+     *     guest: string,
+     *     rooms: string,
+     *     check_in: string,
+     *     check_out: string,
+     *     status: string
+     * }>
+     */
+    public array $upcomingReservations = [];
 
     public function mount(): void
     {
@@ -85,6 +114,62 @@ new #[Layout('layouts.app')] class extends Component
         $this->hasActiveBranch = $currentBranch !== null;
         $this->currentBranchName = $currentBranch?->name;
         $this->currentOrganizationName = $currentBranch?->organization?->name;
+
+        if ($currentBranch instanceof Branch && $user->can('reservations.view')) {
+            $this->canViewReservations = true;
+            $todayDate = now()->toDateString();
+            $nextWeekDate = now()->addDays(7)->toDateString();
+            $activeStatuses = [
+                ReservationStatus::Pending->value,
+                ReservationStatus::Confirmed->value,
+            ];
+            $branchReservations = $currentBranch->reservations();
+
+            $this->arrivalsTodayCount = (clone $branchReservations)
+                ->whereIn('status', $activeStatuses)
+                ->whereDate('check_in', $todayDate)
+                ->count();
+            $this->inHouseCount = (clone $branchReservations)
+                ->where('status', ReservationStatus::CheckedIn->value)
+                ->count();
+            $this->departuresTodayCount = (clone $branchReservations)
+                ->where('status', ReservationStatus::CheckedIn->value)
+                ->whereDate('check_out', $todayDate)
+                ->count();
+            $this->availableRoomsTodayCount = $currentBranch->rooms()
+                ->where('is_active', true)
+                ->where('status', 'available')
+                ->whereDoesntHave('roomBlocks', function (Builder $query) use ($todayDate): void {
+                    $query->whereDate('block_date', $todayDate);
+                })
+                ->count();
+            $this->upcomingReservationCount = (clone $branchReservations)
+                ->whereIn('status', $activeStatuses)
+                ->whereBetween('check_in', [$todayDate, $nextWeekDate])
+                ->count();
+            $this->upcomingReservations = (clone $branchReservations)
+                ->with(['guest:id,first_name,last_name', 'rooms.room:id,name,number'])
+                ->whereIn('status', $activeStatuses)
+                ->whereBetween('check_in', [$todayDate, $nextWeekDate])
+                ->orderBy('check_in')
+                ->limit(5)
+                ->get(['id', 'code', 'guest_id', 'check_in', 'check_out', 'status'])
+                ->map(fn (Reservation $reservation): array => [
+                    'id' => $reservation->id,
+                    'code' => $reservation->code,
+                    'guest' => trim(($reservation->guest?->first_name ?? '').' '.($reservation->guest?->last_name ?? ''))
+                        ?: 'Guest profile unavailable',
+                    'rooms' => $reservation->rooms
+                        ->map(fn (ReservationRoom $roomBooking): ?string => $roomBooking->room?->number ?? $roomBooking->room?->name)
+                        ->filter()
+                        ->implode(', ') ?: 'Room assignment pending',
+                    'check_in' => $reservation->check_in->format('M j'),
+                    'check_out' => $reservation->check_out->format('M j'),
+                    'status' => $reservation->status->value,
+                ])
+                ->all();
+        }
+
         $this->recentActivities = Activity::query()
             ->whereIn('branch_id', $branchIds)
             ->with(['causer', 'branch:id,name'])
@@ -139,6 +224,91 @@ new #[Layout('layouts.app')] class extends Component
             </div>
         </div>
     </section>
+
+    @if ($canViewReservations)
+        <section class="flex flex-col gap-4" aria-labelledby="front-desk-title">
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                <div class="flex flex-col gap-1">
+                    <h2 id="front-desk-title" class="text-lg font-semibold text-[var(--ink)]">Front desk today</h2>
+                    <p class="text-sm text-[var(--muted)]">{{ $currentBranchName }} · Live booking and room-period snapshot</p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    @can('reservations.manage')
+                        <a class="phase1-button phase1-button-primary w-fit" href="{{ route('reservations.create') }}">New reservation</a>
+                    @endcan
+                    <a class="phase1-button phase1-button-secondary w-fit" href="{{ route('reservations.availability') }}">Availability</a>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                <article class="flex min-h-32 flex-col justify-between gap-4 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-4 shadow-sm sm:p-5">
+                    <div class="flex items-center justify-between gap-3">
+                        <span class="text-sm font-medium text-[var(--muted)]">Arrivals today</span>
+                        <span class="grid size-9 place-items-center rounded-xl bg-[var(--soft)] text-[var(--pri-ink)]" aria-hidden="true">
+                            <x-panel.icon name="reservations" class="size-4" />
+                        </span>
+                    </div>
+                    <p class="text-3xl font-semibold tracking-tight text-[var(--ink)]" aria-label="Arrivals today: {{ $arrivalsTodayCount }}">{{ $arrivalsTodayCount }}</p>
+                </article>
+                <article class="flex min-h-32 flex-col justify-between gap-4 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-4 shadow-sm sm:p-5">
+                    <div class="flex items-center justify-between gap-3">
+                        <span class="text-sm font-medium text-[var(--muted)]">In house</span>
+                        <span class="grid size-9 place-items-center rounded-xl bg-[var(--soft)] text-[var(--pri-ink)]" aria-hidden="true">
+                            <x-panel.icon name="guests" class="size-4" />
+                        </span>
+                    </div>
+                    <p class="text-3xl font-semibold tracking-tight text-[var(--ink)]" aria-label="Guests in house: {{ $inHouseCount }}">{{ $inHouseCount }}</p>
+                </article>
+                <article class="flex min-h-32 flex-col justify-between gap-4 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-4 shadow-sm sm:p-5">
+                    <div class="flex items-center justify-between gap-3">
+                        <span class="text-sm font-medium text-[var(--muted)]">Departures today</span>
+                        <span class="grid size-9 place-items-center rounded-xl bg-[var(--day-soft)] text-[var(--day)]" aria-hidden="true">
+                            <x-panel.icon name="branch" class="size-4" />
+                        </span>
+                    </div>
+                    <p class="text-3xl font-semibold tracking-tight text-[var(--ink)]" aria-label="Departures today: {{ $departuresTodayCount }}">{{ $departuresTodayCount }}</p>
+                </article>
+                <article class="flex min-h-32 flex-col justify-between gap-4 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-4 shadow-sm sm:p-5">
+                    <div class="flex items-center justify-between gap-3">
+                        <span class="text-sm font-medium text-[var(--muted)]">Rooms open all day</span>
+                        <span class="grid size-9 place-items-center rounded-xl bg-[var(--soft)] text-[var(--pri-ink)]" aria-hidden="true">
+                            <x-panel.icon name="rooms" class="size-4" />
+                        </span>
+                    </div>
+                    <p class="text-3xl font-semibold tracking-tight text-[var(--ink)]" aria-label="Rooms open all day: {{ $availableRoomsTodayCount }}">{{ $availableRoomsTodayCount }}</p>
+                </article>
+            </div>
+
+            <section class="flex flex-col gap-4 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-5 shadow-sm sm:p-6" aria-labelledby="upcoming-reservations-title">
+                <div class="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+                    <div>
+                        <h3 id="upcoming-reservations-title" class="text-base font-semibold text-[var(--ink)]">Upcoming bookings</h3>
+                        <p class="text-sm text-[var(--muted)]">{{ $upcomingReservationCount }} {{ \Illuminate\Support\Str::plural('reservation', $upcomingReservationCount) }} arriving in the next 7 days</p>
+                    </div>
+                    <a class="text-sm font-semibold text-[var(--pri-ink)] hover:underline" href="{{ route('reservations') }}">Open booking list</a>
+                </div>
+
+                @forelse ($upcomingReservations as $reservation)
+                    <article wire:key="upcoming-reservation-{{ $reservation['id'] }}" class="flex flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--page)] p-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div class="flex min-w-0 flex-col gap-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="font-mono text-sm font-semibold text-[var(--ink)]">{{ $reservation['code'] }}</span>
+                                <span class="rounded-full bg-[var(--soft)] px-2.5 py-1 text-xs font-medium capitalize text-[var(--pri-ink)]">{{ str_replace('_', ' ', $reservation['status']) }}</span>
+                            </div>
+                            <p class="text-sm font-medium text-[var(--ink)]">{{ $reservation['guest'] }}</p>
+                            <p class="text-xs text-[var(--muted)]">{{ $reservation['rooms'] }} · {{ $reservation['check_in'] }}–{{ $reservation['check_out'] }}</p>
+                        </div>
+                        <span class="shrink-0 text-xs font-medium text-[var(--muted)]">Check-in {{ $reservation['check_in'] }}</span>
+                    </article>
+                @empty
+                    <div class="rounded-xl border border-dashed border-[var(--line)] bg-[var(--page)] px-4 py-8 text-center">
+                        <p class="text-sm font-semibold text-[var(--ink)]">No upcoming arrivals</p>
+                        <p class="mt-1 text-sm text-[var(--muted)]">New bookings for the next seven days will appear here.</p>
+                    </div>
+                @endforelse
+            </section>
+        </section>
+    @endif
 
     <section class="flex flex-col gap-4" aria-labelledby="workspace-summary-title">
         <div class="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
@@ -314,7 +484,7 @@ new #[Layout('layouts.app')] class extends Component
                     {{ $branchCount > 0 ? 'Your workspace is connected' : 'Start with branch access' }}
                 </p>
                 <p class="text-xs leading-5 text-[var(--muted)]">
-                    {{ $branchCount > 0 ? 'Room, reservation, and revenue insights will appear as those operational modules are added.' : 'Branch assignment keeps resort data and team permissions scoped to the right location.' }}
+                    {{ $canViewReservations ? 'Reservations and room availability are scoped to the active branch.' : 'Branch assignment keeps resort data and team permissions scoped to the right location.' }}
                 </p>
             </div>
             @if (! $hasActiveBranch)
