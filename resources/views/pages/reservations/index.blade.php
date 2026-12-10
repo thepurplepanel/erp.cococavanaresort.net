@@ -27,7 +27,8 @@ new #[Layout('layouts.app'), Title('Reservations')] class extends Component
      *     check_in: string,
      *     check_out: string,
      *     status: string,
-     *     total_amount: int
+     *     total_amount: int,
+     *     folio_id: ?int
      * }>
      */
     public array $reservations = [];
@@ -83,7 +84,12 @@ new #[Layout('layouts.app'), Title('Reservations')] class extends Component
         $search = trim($this->search);
 
         $query = $branch->reservations()
-            ->with(['guest:id,first_name,last_name', 'company:id,name', 'rooms.room:id,name,number'])
+            ->with([
+                'guest:id,first_name,last_name',
+                'company:id,name',
+                'rooms.room:id,name,number',
+                'folios:id,reservation_id',
+            ])
             ->when($search !== '', function ($query) use ($search): void {
                 $query->where(function ($query) use ($search): void {
                     $query->where('code', 'like', "%{$search}%")
@@ -112,6 +118,7 @@ new #[Layout('layouts.app'), Title('Reservations')] class extends Component
                 'check_out' => $reservation->check_out->toDateString(),
                 'status' => $reservation->status->value,
                 'total_amount' => $reservation->total_amount,
+                'folio_id' => $reservation->folios->first()?->id,
             ])
             ->all();
     }
@@ -191,6 +198,9 @@ new #[Layout('layouts.app'), Title('Reservations')] class extends Component
                     </div>
                     @can('reservations.manage')
                         <div class="flex flex-wrap gap-2">
+                                @if (in_array($reservation['status'], ['pending', 'confirmed'], true))
+                                    <a class="phase1-button phase1-button-secondary" href="{{ route('reservations.edit', $reservation['id']) }}">Edit</a>
+                                @endif
                             @if ($reservation['status'] === 'pending')
                                 <button class="phase1-button phase1-button-secondary" type="button" wire:click="updateReservationStatus({{ $reservation['id'] }}, 'confirm')">Confirm</button>
                                 <button class="phase1-button phase1-button-secondary" type="button" wire:click="updateReservationStatus({{ $reservation['id'] }}, 'cancel')">Cancel</button>
@@ -203,6 +213,11 @@ new #[Layout('layouts.app'), Title('Reservations')] class extends Component
                                 <button class="phase1-button phase1-button-secondary" type="button" wire:click="updateReservationStatus({{ $reservation['id'] }}, 'check_out')">Check out</button>
                             @endif
                         </div>
+                    @endcan
+                    @can('billing.view')
+                        @if ($reservation['folio_id'] !== null)
+                            <a class="phase1-button phase1-button-secondary w-fit" href="{{ route('billing.folios.show', $reservation['folio_id']) }}">Payments / folio</a>
+                        @endif
                     @endcan
                 </article>
             @empty

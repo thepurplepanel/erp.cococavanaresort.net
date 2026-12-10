@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\CompanyType;
+use App\Enums\PaymentType;
 use App\Enums\ReservationRoomStatus;
 use App\Enums\ReservationStatus;
 use App\Events\GuestCheckedIn;
@@ -19,6 +20,8 @@ use App\Models\RateRestriction;
 use App\Models\Room;
 use App\Models\RoomBlock;
 use App\Models\User;
+use App\Services\FolioService;
+use App\Services\PaymentService;
 use App\Services\ReservationBookingService;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -353,7 +356,9 @@ class PhaseThreeReservationTest extends TestCase
         [$branch, $guest] = $this->branchWithGuest();
         $user = $this->userWithPermissions($branch, ['reservations.view', 'reservations.manage']);
         $room = Room::factory()->create(['branch_id' => $branch->getKey()]);
+        $secondRoom = Room::factory()->create(['branch_id' => $branch->getKey()]);
         $ratePlan = RatePlan::factory()->create(['branch_id' => $branch->getKey()]);
+        $secondRatePlan = RatePlan::factory()->create(['branch_id' => $branch->getKey()]);
         $checkIn = now()->addDays(5)->toDateString();
         $checkOut = now()->addDays(6)->toDateString();
 
@@ -366,14 +371,14 @@ class PhaseThreeReservationTest extends TestCase
             ->set('guestId', (string) $guest->getKey())
             ->set('source', 'walk_in')
             ->set('stayType', 'night')
-            ->set('roomId', (string) $room->getKey())
-            ->set('ratePlanId', (string) $ratePlan->getKey())
+            ->set('roomSelections.0.room_id', (string) $room->getKey())
+            ->set('roomSelections.0.rate_plan_id', (string) $ratePlan->getKey())
             ->set('checkIn', $checkIn)
             ->set('checkOut', $checkOut)
-            ->set('adults', 1)
-            ->set('children', 0)
-            ->set('infants', 0)
             ->set('depositRequired', 0)
+            ->call('addRoom')
+            ->set('roomSelections.1.room_id', (string) $secondRoom->getKey())
+            ->set('roomSelections.1.rate_plan_id', (string) $secondRatePlan->getKey())
             ->call('save')
             ->assertHasNoErrors()
             ->assertRedirect(route('reservations'));
@@ -383,16 +388,150 @@ class PhaseThreeReservationTest extends TestCase
             'guest_id' => $guest->getKey(),
             'status' => 'pending',
         ]);
-        $this->assertDatabaseCount('room_blocks', 2);
+        $this->assertDatabaseCount('reservation_rooms', 2);
+        $this->assertDatabaseCount('room_blocks', 4);
+        $this->assertDatabaseCount('room_nights', 2);
         setPermissionsTeamId(null);
+    }
+
+    public function test_reservation_can_be_edited_to_add_rooms_without_losing_received_deposits(): void
+    {
+        [$branch, $guest] = $this->branchWithGuest();
+        $user = $this->userWithPermissions($branch, ['reservations.manage']);
+        $firstRoom = Room::factory()->create([
+            'branch_id' => $branch->getKey(),
+            'base_rate' => 5_000,
+        ]);
+        $secondRoom = Room::factory()->create([
+            'branch_id' => $branch->getKey(),
+            'base_rate' => 8_000,
+        ]);
+        $ratePlan = RatePlan::factory()->create(['branch_id' => $branch->getKey()]);
+        $checkIn = now()->addDays(5)->toDateString();
+        $checkOut = now()->addDays(6)->toDateString();
+        $bookingService = app(ReservationBookingService::class);
+        $reservation = $bookingService->create(
+            $branch,
+            $this->reservationData($guest, $checkIn, $checkOut) + ['deposit_required' => 2_000],
+            [[
+                'room_id' => $firstRoom->getKey(),
+                'rate_plan_id' => $ratePlan->getKey(),
+                'stay_type' => 'night',
+                'adults' => 1,
+            ]],
+        );
+        $bookingService->confirm($branch, $reservation);
+        $folio = app(FolioService::class)->openForReservation($branch, $reservation);
+        $paymentMethod = $branch->paymentMethods()->create([
+            'name' => 'Cash desk',
+            'type' => 'cash',
+            'is_active' => true,
+        ]);
+        $payment = app(PaymentService::class)->record(
+            $branch,
+            $folio,
+            $paymentMethod->getKey(),
+            2_000,
+            PaymentType::Deposit,
+            null,
+            $user,
+        );
+
+        $updatedReservation = $bookingService->update(
+            $branch,
+            $reservation,
+            $this->reservationData($guest, $checkIn, $checkOut) + ['deposit_required' => 3_000],
+            [
+                [
+                    'room_id' => $firstRoom->getKey(),
+                    'rate_plan_id' => $ratePlan->getKey(),
+                    'stay_type' => 'night',
+                    'adults' => 1,
+                ],
+                [
+                    'room_id' => $secondRoom->getKey(),
+                    'rate_plan_id' => $ratePlan->getKey(),
+                    'stay_type' => 'night',
+                    'adults' => 1,
+                ],
+            ],
+            $user,
+        );
+
+        $this->assertSame(13_000, $updatedReservation->total_amount);
+        $this->assertSame(3_000, $updatedReservation->deposit_required);
+        $this->assertSame(2, $updatedReservation->rooms->count());
+        $this->assertDatabaseCount('room_blocks', 4);
+        $this->assertDatabaseCount('room_nights', 2);
+        $this->assertDatabaseHas('payments', [
+            'id' => $payment->getKey(),
+            'folio_id' => $folio->getKey(),
+            'type' => 'deposit',
+            'amount' => 2_000,
+            'status' => 'completed',
+        ]);
+    }
+
+    public function test_reservation_with_posted_folio_items_cannot_be_edited(): void
+    {
+        [$branch, $guest] = $this->branchWithGuest();
+        $room = Room::factory()->create(['branch_id' => $branch->getKey()]);
+        $ratePlan = RatePlan::factory()->create(['branch_id' => $branch->getKey()]);
+        $checkIn = now()->addDays(5)->toDateString();
+        $checkOut = now()->addDays(6)->toDateString();
+        $bookingService = app(ReservationBookingService::class);
+        $reservation = $bookingService->create(
+            $branch,
+            $this->reservationData($guest, $checkIn, $checkOut, 'confirmed'),
+            [[
+                'room_id' => $room->getKey(),
+                'rate_plan_id' => $ratePlan->getKey(),
+                'stay_type' => 'night',
+                'adults' => 1,
+            ]],
+        );
+        $folio = app(FolioService::class)->openForReservation($branch, $reservation);
+        $branch->folioItems()->create([
+            'folio_id' => $folio->getKey(),
+            'type' => 'charge',
+            'description' => 'Room charge',
+            'quantity' => 1,
+            'unit_amount' => 10_000,
+            'amount' => 10_000,
+            'tax_amount' => 0,
+            'service_amount' => 0,
+            'posted_on' => $checkIn,
+        ]);
+
+        try {
+            $bookingService->update(
+                $branch,
+                $reservation,
+                $this->reservationData($guest, $checkIn, $checkOut),
+                [[
+                    'room_id' => $room->getKey(),
+                    'rate_plan_id' => $ratePlan->getKey(),
+                    'stay_type' => 'night',
+                    'adults' => 1,
+                ]],
+            );
+            $this->fail('A reservation with posted folio items must retain its billing history.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('reservation', $exception->errors());
+        }
+
+        $this->assertDatabaseCount('reservation_rooms', 1);
+        $this->assertDatabaseCount('room_blocks', 2);
+        $this->assertDatabaseCount('folio_items', 1);
     }
 
     public function test_front_desk_routes_render_for_users_with_branch_permissions(): void
     {
-        [$branch] = $this->branchWithGuest();
+        [$branch, $guest] = $this->branchWithGuest();
         $user = $this->userWithPermissions($branch, [
             'reservations.view',
             'reservations.manage',
+            'billing.view',
             'guests.view',
             'guests.manage',
             'companies.view',
@@ -400,11 +539,46 @@ class PhaseThreeReservationTest extends TestCase
         ]);
         $this->actingAs($user);
         Company::factory()->create(['organization_id' => $branch->organization_id]);
-        Room::factory()->create(['branch_id' => $branch->getKey()]);
+        $room = Room::factory()->create(['branch_id' => $branch->getKey()]);
+        $ratePlan = RatePlan::factory()->create(['branch_id' => $branch->getKey()]);
+        $checkIn = now()->addDays(5)->toDateString();
+        $reservation = app(ReservationBookingService::class)->create(
+            $branch,
+            $this->reservationData($guest, $checkIn, now()->addDays(6)->toDateString()),
+            [[
+                'room_id' => $room->getKey(),
+                'rate_plan_id' => $ratePlan->getKey(),
+                'stay_type' => 'night',
+                'adults' => 1,
+            ]],
+        );
+        app(ReservationBookingService::class)->confirm($branch, $reservation);
+        $folio = app(FolioService::class)->openForReservation($branch, $reservation);
 
-        $this->get(route('reservations'))->assertOk()->assertSeeText('Reservations');
+        $this->get(route('reservations'))
+            ->assertOk()
+            ->assertSeeText('Reservations')
+            ->assertSeeText('Payments / folio')
+            ->assertSee(route('billing.folios.show', $folio->getKey()), false);
         $this->get(route('reservations.availability'))->assertOk()->assertSeeText('Room availability');
         $this->get(route('reservations.create'))->assertOk()->assertSeeText('New reservation');
+        $this->get(route('reservations.edit', $reservation))->assertOk()->assertSeeText('Edit reservation');
+
+        $otherBranch = Branch::factory()->create(['organization_id' => $branch->organization_id]);
+        $otherRoom = Room::factory()->create(['branch_id' => $otherBranch->getKey()]);
+        $otherRatePlan = RatePlan::factory()->create(['branch_id' => $otherBranch->getKey()]);
+        $otherReservation = app(ReservationBookingService::class)->create(
+            $otherBranch,
+            $this->reservationData($guest, $checkIn, now()->addDays(6)->toDateString()),
+            [[
+                'room_id' => $otherRoom->getKey(),
+                'rate_plan_id' => $otherRatePlan->getKey(),
+                'stay_type' => 'night',
+                'adults' => 1,
+            ]],
+        );
+
+        $this->get(route('reservations.edit', $otherReservation))->assertNotFound();
         $this->get(route('guests'))->assertOk()->assertSeeText('Guests');
         $this->get(route('guests.create'))->assertOk()->assertSeeText('Add guest');
         $this->get(route('companies'))->assertOk()->assertSeeText('Companies');

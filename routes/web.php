@@ -22,6 +22,7 @@ Route::middleware(['auth', SetCurrentBranch::class])->group(function () {
     Route::livewire('/branches/{branch}/edit', 'pages::branches.form')->middleware('can:branches.manage')->name('branches.edit');
     Route::livewire('/branches', 'pages::branches.index')->middleware('can:branches.view')->name('branches');
     Route::livewire('/reservations/create', 'pages::reservations.form')->middleware('can:reservations.manage')->name('reservations.create');
+    Route::livewire('/reservations/{reservation}/edit', 'pages::reservations.form')->middleware('can:reservations.manage')->name('reservations.edit');
     Route::livewire('/reservations/availability', 'pages::reservations.availability')->middleware('can:reservations.view')->name('reservations.availability');
     Route::livewire('/reservations', 'pages::reservations.index')->middleware('can:reservations.view')->name('reservations');
     Route::livewire('/guests/create', 'pages::guests.form')->middleware('can:guests.manage')->name('guests.create');
