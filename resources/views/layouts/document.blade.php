@@ -203,6 +203,7 @@
 
             .document-toolbar .phase1-button-primary {
                 background: #203552;
+                color: #fff;
             }
 
             .document-toolbar .phase1-button-primary:hover {
