@@ -114,6 +114,41 @@
                 letter-spacing: 0.08em;
             }
 
+            .document-header-details {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 0.4rem 1rem;
+                margin-top: 0.65rem;
+            }
+
+            .document-header-detail {
+                display: flex;
+                min-width: 0;
+                flex-direction: column;
+                gap: 0.15rem;
+                border-inline-start: 2px solid var(--document-gold);
+                padding-inline-start: 0.55rem;
+            }
+
+            .document-header-detail-address {
+                grid-column: 1 / -1;
+            }
+
+            .document-header-detail-label {
+                color: var(--document-navy);
+                font-size: 0.62rem;
+                font-weight: 700;
+                letter-spacing: 0.07em;
+                text-transform: uppercase;
+            }
+
+            .document-header-detail-value {
+                overflow-wrap: anywhere;
+                color: var(--document-muted);
+                font-size: 0.7rem;
+                line-height: 1.35;
+            }
+
             .document-footer {
                 margin-top: 2rem;
                 border-top: 1px solid var(--document-border);
@@ -233,6 +268,14 @@
             }
 
             @media screen and (max-width: 640px) {
+                .document-header-details {
+                    grid-template-columns: 1fr;
+                }
+
+                .document-header-detail-address {
+                    grid-column: auto;
+                }
+
                 .document-footer-details {
                     grid-template-columns: repeat(2, minmax(0, 1fr));
                 }
@@ -249,8 +292,30 @@
             <div class="document-brand-bar"></div>
             <div class="document-page-content">
                 <header class="mb-8 flex items-start justify-between gap-6 border-b border-border pb-5">
-                    <div class="flex flex-col gap-1">
+                    <div class="flex min-w-0 flex-col gap-1">
                         <p class="document-wordmark">{{ $branch->name }}</p>
+                        @if ($branch->address || $branch->phone || $branch->email)
+                            <div class="document-header-details">
+                                @if ($branch->address)
+                                    <div class="document-header-detail document-header-detail-address">
+                                        <span class="document-header-detail-label">Address</span>
+                                        <span class="document-header-detail-value">{{ $branch->address }}</span>
+                                    </div>
+                                @endif
+                                @if ($branch->phone)
+                                    <div class="document-header-detail">
+                                        <span class="document-header-detail-label">Phone</span>
+                                        <span class="document-header-detail-value">{{ $branch->phone }}</span>
+                                    </div>
+                                @endif
+                                @if ($branch->email)
+                                    <div class="document-header-detail">
+                                        <span class="document-header-detail-label">Email</span>
+                                        <span class="document-header-detail-value">{{ $branch->email }}</span>
+                                    </div>
+                                @endif
+                            </div>
+                        @endif
                     </div>
                     <div class="document-logo">
                         @if ($branch->logo_path)
@@ -264,10 +329,7 @@
                 @yield('document')
 
                 @php
-                    $branchContactDetails = collect([
-                        'Address' => $branch->address,
-                        'Phone' => $branch->phone,
-                        'Email' => $branch->email,
+                    $branchSocialLinks = collect([
                         'Facebook' => $branch->facebook_url,
                         'Instagram' => $branch->instagram_url,
                         'TikTok' => $branch->tiktok_url,
@@ -276,13 +338,13 @@
                         'Viber' => $branch->viber_url,
                     ])->filter();
                 @endphp
-                @if ($branchContactDetails->isNotEmpty())
-                    <footer class="document-footer" aria-label="Branch contact information">
+                @if ($branchSocialLinks->isNotEmpty())
+                    <footer class="document-footer" aria-label="Branch social media links">
                         <div class="document-footer-details">
-                            @foreach ($branchContactDetails as $label => $value)
-                                <div class="document-footer-detail {{ $label === 'Address' ? 'document-footer-detail-address' : '' }}">
+                            @foreach ($branchSocialLinks as $label => $url)
+                                <div class="document-footer-detail">
                                     <span class="document-footer-detail-label">{{ $label }}</span>
-                                    <span class="document-footer-detail-value">{{ $value }}</span>
+                                    <span class="document-footer-detail-value">{{ $url }}</span>
                                 </div>
                             @endforeach
                         </div>

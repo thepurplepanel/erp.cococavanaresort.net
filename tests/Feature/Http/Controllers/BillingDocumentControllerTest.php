@@ -107,11 +107,23 @@ class BillingDocumentControllerTest extends TestCase
             ->assertDontSee('document-footer-name', false)
             ->assertDontSee('href="https://facebook.com/cococavana"', false);
 
-        $invoiceTotalPosition = strpos($response->getContent(), 'Invoice total');
-        $facebookUrlPosition = strpos($response->getContent(), 'https://facebook.com/cococavana');
+        $content = $response->getContent();
+        $headerEndPosition = strpos($content, '</header>');
+        $addressPosition = strpos($content, '1 Resort Way, San Juan, Batangas');
+        $phonePosition = strpos($content, '+63 900 000 0000');
+        $emailPosition = strpos($content, 'billing@example.test');
+        $invoiceTotalPosition = strpos($content, 'Invoice total');
+        $facebookUrlPosition = strpos($content, 'https://facebook.com/cococavana');
 
+        $this->assertIsInt($headerEndPosition);
+        $this->assertIsInt($addressPosition);
+        $this->assertIsInt($phonePosition);
+        $this->assertIsInt($emailPosition);
         $this->assertIsInt($invoiceTotalPosition);
         $this->assertIsInt($facebookUrlPosition);
+        $this->assertLessThan($headerEndPosition, $addressPosition);
+        $this->assertLessThan($headerEndPosition, $phonePosition);
+        $this->assertLessThan($headerEndPosition, $emailPosition);
         $this->assertGreaterThan($invoiceTotalPosition, $facebookUrlPosition);
 
         $this->get(route('billing.folios.show', $folio))
