@@ -36,6 +36,11 @@ class Company extends Model
         return $this->hasMany(Reservation::class);
     }
 
+    public function folios(): HasMany
+    {
+        return $this->hasMany(Folio::class);
+    }
+
     protected function casts(): array
     {
         return [

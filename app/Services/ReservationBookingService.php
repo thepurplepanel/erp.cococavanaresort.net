@@ -157,6 +157,31 @@ class ReservationBookingService
                 $checkOut,
             );
             $discount = $this->discountAmount($promoCode, $grossTotal);
+            $remainingDiscount = $discount;
+            $remainingGross = $grossTotal;
+
+            foreach ($preparedRooms as $index => $preparedRoom) {
+                $roomDiscount = 0;
+                $discountedStayDates = [];
+
+                foreach ($preparedRoom['quote']['stay_dates'] as $stayDate) {
+                    $stayDateDiscount = $remainingGross === $stayDate['amount']
+                        ? $remainingDiscount
+                        : ($remainingGross === 0
+                            ? 0
+                            : intdiv($remainingDiscount * $stayDate['amount'], $remainingGross));
+                    $remainingDiscount -= $stayDateDiscount;
+                    $remainingGross -= $stayDate['amount'];
+                    $roomDiscount += $stayDateDiscount;
+                    $discountedStayDates[] = [
+                        'date' => $stayDate['date'],
+                        'amount' => $stayDate['amount'] - $stayDateDiscount,
+                    ];
+                }
+
+                $preparedRooms[$index]['discounted_amount'] = $preparedRoom['quote']['amount'] - $roomDiscount;
+                $preparedRooms[$index]['discounted_stay_dates'] = $discountedStayDates;
+            }
 
             $reservation = $branch->reservations()->create([
                 'guest_id' => $guest->getKey(),
@@ -196,7 +221,7 @@ class ReservationBookingService
                     'extra_adults' => $quote['extra_adults'],
                     'extra_children' => $quote['extra_children'],
                     'extra_amount' => $quote['extra_amount'],
-                    'total_amount' => $quote['amount'],
+                    'total_amount' => $preparedRoom['discounted_amount'],
                     'status' => ReservationRoomStatus::Reserved,
                 ]);
 
@@ -211,7 +236,7 @@ class ReservationBookingService
                     ]);
                 }
 
-                foreach ($quote['stay_dates'] as $stayDate) {
+                foreach ($preparedRoom['discounted_stay_dates'] as $stayDate) {
                     $branch->roomNights()->create([
                         'room_id' => $room->getKey(),
                         'stay_date' => $stayDate['date']->toDateString(),

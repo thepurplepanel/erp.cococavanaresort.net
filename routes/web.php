@@ -58,6 +58,12 @@ Route::middleware(['auth', SetCurrentBranch::class])->group(function () {
     Route::livewire('/rates/taxes-service-charges/create', 'pages::rates.taxes-service-charges.form')->middleware('can:rates.manage')->name('rates.taxes-service-charges.create');
     Route::livewire('/rates/taxes-service-charges/{taxRule}/edit', 'pages::rates.taxes-service-charges.form')->middleware('can:rates.manage')->name('rates.taxes-service-charges.edit');
     Route::livewire('/rates', 'pages::rates.index')->middleware('can:rates.view')->name('rates');
+    Route::livewire('/billing/folios/{folio}', 'pages::billing.folios.show')->middleware('can:billing.view')->name('billing.folios.show');
+    Route::livewire('/billing/payment-methods/create', 'pages::billing.payment-methods.form')->middleware('can:billing.manage')->name('billing.payment-methods.create');
+    Route::livewire('/billing/payment-methods/{paymentMethod}/edit', 'pages::billing.payment-methods.form')->middleware('can:billing.manage')->name('billing.payment-methods.edit');
+    Route::livewire('/billing/payment-methods', 'pages::billing.payment-methods.index')->middleware('can:billing.manage')->name('billing.payment-methods');
+    Route::livewire('/billing', 'pages::billing.index')->middleware('can:billing.view')->name('billing');
+    Route::livewire('/night-audits', 'pages::night-audits.index')->middleware('can:night-audits.view')->name('night-audits');
     Route::livewire('/team/create', 'pages::team.form')->middleware('can:users.manage')->name('team.create');
     Route::livewire('/team/{member}/edit', 'pages::team.form')->middleware('can:users.manage')->name('team.edit');
     Route::livewire('/team', 'pages::team.index')->middleware('can:users.view')->name('team');

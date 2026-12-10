@@ -201,6 +201,34 @@
             </div>
         @endcanany
 
+        @canany(['billing.view', 'billing.manage', 'night-audits.view', 'night-audits.manage'])
+            <div role="group" aria-labelledby="sidebar-billing-heading">
+                <h2 id="sidebar-billing-heading" class="m-0 px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--side-muted)]">Billing</h2>
+                <div class="space-y-1">
+                    @can('billing.view')
+                        <a href="{{ route('billing') }}" @class(['active' => request()->routeIs('billing', 'billing.folios.*')]) @if (request()->routeIs('billing', 'billing.folios.*')) aria-current="page" @endif>
+                            <x-panel.icon name="rates" class="size-5" />
+                            <span>Folios and invoices</span>
+                        </a>
+                    @endcan
+
+                    @can('billing.manage')
+                        <a href="{{ route('billing.payment-methods') }}" @class(['active' => request()->routeIs('billing.payment-methods*')]) @if (request()->routeIs('billing.payment-methods*')) aria-current="page" @endif>
+                            <x-panel.icon name="settings" class="size-5" />
+                            <span>Payment methods</span>
+                        </a>
+                    @endcan
+
+                    @can('night-audits.view')
+                        <a href="{{ route('night-audits') }}" @class(['active' => request()->routeIs('night-audits*')]) @if (request()->routeIs('night-audits*')) aria-current="page" @endif>
+                            <x-panel.icon name="activity" class="size-5" />
+                            <span>Night audit</span>
+                        </a>
+                    @endcan
+                </div>
+            </div>
+        @endcanany
+
         @canany(['users.view', 'roles.view', 'settings.view'])
             <div role="group" aria-labelledby="sidebar-administration-heading">
                 <h2 id="sidebar-administration-heading" class="m-0 px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--side-muted)]">Administration</h2>

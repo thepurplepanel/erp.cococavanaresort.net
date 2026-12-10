@@ -65,6 +65,11 @@ class Reservation extends Model
         return $this->hasMany(ReservationRoom::class);
     }
 
+    public function folios(): HasMany
+    {
+        return $this->hasMany(Folio::class);
+    }
+
     protected function casts(): array
     {
         return [

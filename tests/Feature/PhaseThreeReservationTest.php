@@ -158,10 +158,14 @@ class PhaseThreeReservationTest extends TestCase
             ]],
         );
 
-        $this->assertSame(12_000, $reservation->rooms->first()->total_amount);
+        $this->assertSame(10_800, $reservation->rooms->first()->total_amount);
         $this->assertSame(1_200, $reservation->discount_amount);
         $this->assertSame(10_800, $reservation->total_amount);
         $this->assertSame(1, $promoCode->fresh()->used_count);
+        $this->assertDatabaseHas('room_nights', [
+            'reservation_room_id' => $reservation->rooms->first()->getKey(),
+            'rate_amount' => 10_800,
+        ]);
     }
 
     public function test_applicable_minimum_stay_restriction_prevents_booking(): void

@@ -111,6 +111,41 @@ class Branch extends Model
         return $this->hasMany(RoomNight::class);
     }
 
+    public function folios(): HasMany
+    {
+        return $this->hasMany(Folio::class);
+    }
+
+    public function folioItems(): HasMany
+    {
+        return $this->hasMany(FolioItem::class);
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(Payment::class);
+    }
+
+    public function paymentMethods(): HasMany
+    {
+        return $this->hasMany(PaymentMethod::class);
+    }
+
+    public function invoices(): HasMany
+    {
+        return $this->hasMany(Invoice::class);
+    }
+
+    public function invoiceItems(): HasMany
+    {
+        return $this->hasMany(InvoiceItem::class);
+    }
+
+    public function nightAudits(): HasMany
+    {
+        return $this->hasMany(NightAudit::class);
+    }
+
     public function taxRules(): HasMany
     {
         return $this->hasMany(TaxRule::class);

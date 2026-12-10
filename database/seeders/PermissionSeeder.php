@@ -34,6 +34,10 @@ class PermissionSeeder extends Seeder
             'guests.manage',
             'companies.view',
             'companies.manage',
+            'billing.view',
+            'billing.manage',
+            'night-audits.view',
+            'night-audits.manage',
         ] as $permission) {
             Permission::firstOrCreate([
                 'name' => $permission,
