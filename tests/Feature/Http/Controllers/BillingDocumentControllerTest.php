@@ -94,16 +94,14 @@ class BillingDocumentControllerTest extends TestCase
             ->assertSeeText('Room accommodation')
             ->assertSeeText('PHP 115.00')
             ->assertSeeText('PHP 65.00')
-            ->assertSeeText('Address')
             ->assertSeeText('1 Resort Way, San Juan, Batangas')
-            ->assertSeeText('Phone')
             ->assertSeeText('+63 900 000 0000')
-            ->assertSeeText('Email')
             ->assertSeeText('billing@example.test')
             ->assertSeeText('Facebook')
             ->assertSeeText('https://facebook.com/cococavana')
             ->assertSeeText('Instagram')
             ->assertSeeText('https://instagram.com/cococavana')
+            ->assertDontSee('document-header-detail', false)
             ->assertDontSee('document-footer-name', false)
             ->assertDontSee('href="https://facebook.com/cococavana"', false);
 
