@@ -28,6 +28,8 @@
                 width: min(100% - 2rem, 8.5in);
                 min-height: 10in;
                 margin: 2rem auto;
+                display: flex;
+                flex-direction: column;
                 background: #fff;
                 box-shadow: 0 12px 35px rgb(15 23 42 / 12%);
             }
@@ -38,7 +40,15 @@
             }
 
             .document-page-content {
+                display: flex;
+                flex: 1;
+                flex-direction: column;
                 padding: 2rem 2.25rem 1.5rem;
+            }
+
+            .document-body {
+                flex: 1 0 auto;
+                padding-bottom: 2rem;
             }
 
             .document-sheet .text-ink {
@@ -128,7 +138,7 @@
             }
 
             .document-footer {
-                margin-top: 2rem;
+                margin-top: auto;
                 border-top: 1px solid var(--document-border);
                 padding-top: 1rem;
                 color: var(--document-muted);
@@ -228,7 +238,7 @@
 
                 .document-sheet {
                     width: auto;
-                    min-height: 0;
+                    min-height: 10.1in;
                     margin: 0;
                     box-shadow: none;
                 }
@@ -237,12 +247,23 @@
                     padding: 0;
                 }
 
-                .document-keep-together {
+                .document-body {
+                    padding-bottom: 1.5rem;
+                }
+
+                .document-keep-together,
+                .document-table tr {
                     break-inside: avoid;
+                    page-break-inside: avoid;
+                }
+
+                .document-table thead {
+                    display: table-header-group;
                 }
 
                 .document-footer {
                     break-inside: avoid;
+                    page-break-inside: avoid;
                 }
             }
 
@@ -283,7 +304,9 @@
                     </div>
                 </header>
 
-                @yield('document')
+                <div class="document-body">
+                    @yield('document')
+                </div>
 
                 @php
                     $branchSocialLinks = collect([
