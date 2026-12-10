@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Controllers\BillingDocumentController;
+use App\Http\Controllers\ReservationDocumentController;
 use App\Http\Middleware\SetCurrentBranch;
 use App\Models\Message;
 use App\Models\User;
@@ -23,6 +25,9 @@ Route::middleware(['auth', SetCurrentBranch::class])->group(function () {
     Route::livewire('/branches', 'pages::branches.index')->middleware('can:branches.view')->name('branches');
     Route::livewire('/reservations/create', 'pages::reservations.form')->middleware('can:reservations.manage')->name('reservations.create');
     Route::livewire('/reservations/{reservation}/edit', 'pages::reservations.form')->middleware('can:reservations.manage')->name('reservations.edit');
+    Route::get('/reservations/{reservation}/confirmation', [ReservationDocumentController::class, 'confirmation'])
+        ->middleware('can:reservations.view')
+        ->name('reservations.confirmation');
     Route::livewire('/reservations/availability', 'pages::reservations.availability')->middleware('can:reservations.view')->name('reservations.availability');
     Route::livewire('/reservations', 'pages::reservations.index')->middleware('can:reservations.view')->name('reservations');
     Route::livewire('/guests/create', 'pages::guests.form')->middleware('can:guests.manage')->name('guests.create');
@@ -60,6 +65,15 @@ Route::middleware(['auth', SetCurrentBranch::class])->group(function () {
     Route::livewire('/rates/taxes-service-charges/{taxRule}/edit', 'pages::rates.taxes-service-charges.form')->middleware('can:rates.manage')->name('rates.taxes-service-charges.edit');
     Route::livewire('/rates', 'pages::rates.index')->middleware('can:rates.view')->name('rates');
     Route::livewire('/billing/folios/{folio}', 'pages::billing.folios.show')->middleware('can:billing.view')->name('billing.folios.show');
+    Route::get('/billing/folios/{folio}/statement', [BillingDocumentController::class, 'statement'])
+        ->middleware('can:billing.view')
+        ->name('billing.folios.statement');
+    Route::get('/billing/invoices/{invoice}', [BillingDocumentController::class, 'invoice'])
+        ->middleware('can:billing.view')
+        ->name('billing.invoices.show');
+    Route::get('/billing/payments/{payment}/receipt', [BillingDocumentController::class, 'receipt'])
+        ->middleware('can:billing.view')
+        ->name('billing.payments.receipt');
     Route::livewire('/billing/payment-methods/create', 'pages::billing.payment-methods.form')->middleware('can:billing.manage')->name('billing.payment-methods.create');
     Route::livewire('/billing/payment-methods/{paymentMethod}/edit', 'pages::billing.payment-methods.form')->middleware('can:billing.manage')->name('billing.payment-methods.edit');
     Route::livewire('/billing/payment-methods', 'pages::billing.payment-methods.index')->middleware('can:billing.manage')->name('billing.payment-methods');

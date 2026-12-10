@@ -365,7 +365,10 @@ new #[Layout('layouts.app'), Title('Folio details')] class extends Component
                 @endif
             </p>
         </div>
-        <a class="phase1-button phase1-button-secondary w-fit" href="{{ route('billing') }}">Back to folios</a>
+        <div class="flex flex-wrap gap-2">
+            <a class="phase1-button phase1-button-secondary w-fit" href="{{ route('billing.folios.statement', $folioData['id']) }}">Print statement</a>
+            <a class="phase1-button phase1-button-secondary w-fit" href="{{ route('billing') }}">Back to folios</a>
+        </div>
     </section>
 
     @if (session('status'))
@@ -405,6 +408,7 @@ new #[Layout('layouts.app'), Title('Folio details')] class extends Component
             @if ($invoice)
                 <p class="mt-2 font-semibold text-ink">{{ $invoice['invoice_no'] }}</p>
                 <p class="text-sm text-muted">{{ $folioData['currency'] }} {{ number_format($invoice['total'] / 100, 2) }} · {{ $invoice['status'] }}</p>
+                <a class="phase1-button phase1-button-secondary mt-2" href="{{ route('billing.invoices.show', $invoice['id']) }}">Print invoice</a>
             @elseif ($folioData['reservation_status'] === 'checked_out')
                 @can('billing.manage')
                     <button class="phase1-button phase1-button-secondary mt-2" type="button" wire:click="issueCheckoutInvoice">Retry checkout invoice</button>
@@ -519,6 +523,11 @@ new #[Layout('layouts.app'), Title('Folio details')] class extends Component
                 @can('billing.manage')
                     @if ($payment['status'] === 'completed')
                         <button class="phase1-button phase1-button-secondary w-fit" type="button" wire:click="voidPayment({{ $payment['id'] }})">Void payment</button>
+                    @endif
+                @endcan
+                @can('billing.view')
+                    @if ($payment['status'] === 'completed')
+                        <a class="phase1-button phase1-button-secondary w-fit" href="{{ route('billing.payments.receipt', $payment['id']) }}">Print receipt</a>
                     @endif
                 @endcan
             </article>

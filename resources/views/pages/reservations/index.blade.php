@@ -276,6 +276,11 @@ new #[Layout('layouts.app'), Title('Reservations')] class extends Component
                             @endif
                         </div>
                     @endcan
+                    @can('reservations.view')
+                        @if (in_array($reservation['status'], ['confirmed', 'checked_in', 'checked_out'], true))
+                            <a class="phase1-button phase1-button-secondary w-fit" href="{{ route('reservations.confirmation', $reservation['id']) }}">Print confirmation</a>
+                        @endif
+                    @endcan
                     @can('billing.manage')
                         @if ($reservation['folio_id'] === null && in_array($reservation['status'], ['pending', 'confirmed'], true))
                             <button
