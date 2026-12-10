@@ -1,0 +1,226 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Branch;
+use App\Models\Organization;
+use App\Models\User;
+use Database\Seeders\PermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Livewire;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+class PhaseOneUiTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_first_run_setup_creates_a_branch_administrator(): void
+    {
+        $user = User::factory()->create(['name' => 'Workspace Owner']);
+
+        Livewire::actingAs($user)
+            ->test('pages::setup')
+            ->set('organizationName', 'Coco Cava')
+            ->set('legalName', 'Coco Cava Resort Inc.')
+            ->set('branchName', 'Main Resort')
+            ->set('branchCode', 'main')
+            ->set('timezone', 'Asia/Manila')
+            ->set('currency', 'php')
+            ->call('createWorkspace')
+            ->assertRedirect(route('dashboard'));
+
+        $branch = Branch::query()->where('code', 'MAIN')->firstOrFail();
+        $this->assertDatabaseHas('organizations', ['name' => 'Coco Cava']);
+        $this->assertDatabaseHas('branch_user', [
+            'branch_id' => $branch->id,
+            'user_id' => $user->id,
+        ]);
+        $this->assertDatabaseHas('roles', [
+            'name' => 'Administrator',
+            'branch_id' => $branch->id,
+        ]);
+
+        setPermissionsTeamId($branch->id);
+        $this->assertTrue($user->fresh()->can('branches.manage'));
+        setPermissionsTeamId(null);
+    }
+
+    public function test_branch_manager_can_create_a_branch_with_scoped_administrator_access(): void
+    {
+        $organization = Organization::factory()->create();
+        $branch = Branch::factory()->for($organization)->create(['code' => 'MAIN']);
+        $user = User::factory()->create();
+        $this->makeBranchAdministrator($user, $branch);
+
+        Livewire::actingAs($user)
+            ->test('pages::branches')
+            ->set('currentAddress', '1 Resort Way')
+            ->set('currentPhone', '+63 900 000 0000')
+            ->set('currentEmail', 'main@example.test')
+            ->call('saveCurrentBranch')
+            ->assertHasNoErrors()
+            ->set('branchName', 'North Resort')
+            ->set('branchCode', 'north')
+            ->set('timezone', 'Asia/Manila')
+            ->set('currency', 'php')
+            ->set('branchAddress', '2 North Road')
+            ->set('branchPhone', '+63 900 000 0001')
+            ->set('branchEmail', 'north@example.test')
+            ->call('createBranch')
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseHas('branches', [
+            'id' => $branch->id,
+            'address' => '1 Resort Way',
+            'phone' => '+63 900 000 0000',
+            'email' => 'main@example.test',
+        ]);
+        $newBranch = Branch::query()->where('code', 'NORTH')->firstOrFail();
+        $this->assertSame($organization->id, $newBranch->organization_id);
+        $this->assertSame('2 North Road', $newBranch->address);
+        $this->assertSame('+63 900 000 0001', $newBranch->phone);
+        $this->assertSame('north@example.test', $newBranch->email);
+        $this->assertDatabaseHas('branch_user', [
+            'branch_id' => $newBranch->id,
+            'user_id' => $user->id,
+        ]);
+        $this->assertDatabaseHas('roles', [
+            'name' => 'Administrator',
+            'branch_id' => $newBranch->id,
+        ]);
+    }
+
+    public function test_team_manager_can_assign_an_existing_user_to_the_active_branch(): void
+    {
+        $branch = Branch::factory()->create(['code' => 'MAIN']);
+        $manager = User::factory()->create();
+        $this->makeBranchAdministrator($manager, $branch);
+        $member = User::factory()->create(['email' => 'staff@example.test']);
+        $role = Role::query()->where('branch_id', $branch->id)->where('name', 'Administrator')->firstOrFail();
+        setPermissionsTeamId(null);
+
+        Livewire::actingAs($manager)
+            ->test('pages::team')
+            ->set('email', $member->email)
+            ->set('roleId', (string) $role->id)
+            ->call('addMember')
+            ->assertHasNoErrors();
+
+        $this->assertNull(getPermissionsTeamId());
+        $this->assertDatabaseHas('branch_user', [
+            'branch_id' => $branch->id,
+            'user_id' => $member->id,
+        ]);
+        $this->assertDatabaseHas('model_has_roles', [
+            'branch_id' => $branch->id,
+            'model_id' => $member->id,
+            'role_id' => $role->id,
+            'model_type' => User::class,
+        ]);
+    }
+
+    public function test_team_manager_can_create_a_branch_account_with_a_role(): void
+    {
+        $branch = Branch::factory()->create(['code' => 'MAIN']);
+        $manager = User::factory()->create();
+        $this->makeBranchAdministrator($manager, $branch);
+        $role = Role::query()->where('branch_id', $branch->id)->where('name', 'Administrator')->firstOrFail();
+        setPermissionsTeamId(null);
+
+        Livewire::actingAs($manager)
+            ->test('pages::team')
+            ->set('newName', 'New Staff Member')
+            ->set('newEmail', 'new-staff@example.test')
+            ->set('newRoleId', (string) $role->id)
+            ->set('password', 'a-long-temporary-password')
+            ->set('password_confirmation', 'a-long-temporary-password')
+            ->call('createMember')
+            ->assertHasNoErrors()
+            ->assertSet('password', '')
+            ->assertSet('password_confirmation', '');
+
+        $this->assertNull(getPermissionsTeamId());
+        $member = User::query()->where('email', 'new-staff@example.test')->firstOrFail();
+        $this->assertSame($branch->id, $member->current_branch_id);
+        $this->assertNotSame('a-long-temporary-password', $member->password);
+        $this->assertDatabaseHas('branch_user', [
+            'branch_id' => $branch->id,
+            'user_id' => $member->id,
+        ]);
+        $this->assertDatabaseHas('model_has_roles', [
+            'branch_id' => $branch->id,
+            'model_id' => $member->id,
+            'role_id' => $role->id,
+            'model_type' => User::class,
+        ]);
+    }
+
+    public function test_role_manager_can_create_a_branch_scoped_role(): void
+    {
+        $branch = Branch::factory()->create(['code' => 'MAIN']);
+        $manager = User::factory()->create();
+        $this->makeBranchAdministrator($manager, $branch);
+        $permission = Permission::query()->where('name', 'settings.view')->firstOrFail();
+
+        Livewire::actingAs($manager)
+            ->test('pages::roles')
+            ->set('newRoleName', 'Operations Viewer')
+            ->set('newRolePermissions', [(string) $permission->id])
+            ->call('createRole')
+            ->assertHasNoErrors();
+
+        $role = Role::query()
+            ->where('branch_id', $branch->id)
+            ->where('name', 'Operations Viewer')
+            ->firstOrFail();
+
+        $this->assertTrue($role->hasPermissionTo('settings.view'));
+        $this->assertFalse($role->hasPermissionTo('settings.manage'));
+    }
+
+    public function test_settings_page_shows_and_updates_only_active_branch_settings(): void
+    {
+        $branch = Branch::factory()->create(['code' => 'MAIN']);
+        $manager = User::factory()->create();
+        $this->makeBranchAdministrator($manager, $branch);
+        $setting = $branch->settings()->create([
+            'key' => 'check_in',
+            'value' => ['time' => '14:00'],
+        ]);
+
+        $otherBranch = Branch::factory()->create(['code' => 'NORTH']);
+        $otherSetting = $otherBranch->settings()->create([
+            'key' => 'private_check_in',
+            'value' => ['time' => '15:00'],
+        ]);
+
+        Livewire::actingAs($manager)
+            ->test('pages::settings')
+            ->assertSee('check_in')
+            ->assertDontSee('private_check_in')
+            ->set("settingValues.{$setting->id}", '{"time":"15:30"}')
+            ->call('saveSetting', $setting->id)
+            ->assertHasNoErrors();
+
+        $this->assertSame(['time' => '15:30'], $setting->fresh()->value);
+        $this->assertSame(['time' => '15:00'], $otherSetting->fresh()->value);
+    }
+
+    private function makeBranchAdministrator(User $user, Branch $branch): void
+    {
+        app(PermissionSeeder::class)->run();
+        $user->branches()->attach($branch);
+        $user->switchToBranch($branch);
+        setPermissionsTeamId($branch->id);
+
+        $administratorRole = Role::create([
+            'name' => 'Administrator',
+            'guard_name' => 'web',
+            'branch_id' => $branch->id,
+        ]);
+        $administratorRole->syncPermissions(Permission::query()->where('guard_name', 'web')->get());
+        $user->assignRole($administratorRole);
+    }
+}

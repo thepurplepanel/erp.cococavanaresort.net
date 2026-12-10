@@ -1,0 +1,78 @@
+// Resort ERP theme: green palette with light and dark mode.
+// Outputs CSS custom properties only (no layout, no components), so any
+// stylesheet can use it:   @use "theme";   then   color: var(--ink);
+//
+// Dark mode: <html data-theme="dark">. With no saved choice it follows the OS.
+// Force light with <html data-theme="light">.
+
+// ---- Tokens ---------------------------------------------------------------
+@mixin light-tokens {
+  --page: #f3f8f4; // app background
+  --card: #ffffff; // raised surfaces
+  --line: #d9e6dd; // borders and dividers
+  --ink: #0e1d15; // main text
+  --muted: #566b5e; // secondary text
+
+  --pri: #15803d; // primary buttons, accents
+  --pri-hover: #166534;
+  --on-pri: #ffffff; // text on --pri
+  --soft: #e3f4e8; // tinted backgrounds (hover, badges)
+  --pri-ink: #15803d; // primary-colored text on --page / --card
+
+  --side: #0d3b29; // sidebar
+  --side-ink: #d3eadb;
+  --side-muted: #8bb59d;
+  --side-active: rgba(255, 255, 255, .13);
+  --side-line: rgba(255, 255, 255, .1);
+
+  --day: #b45309; // day-stay accent
+  --day-soft: #fdf0dc;
+  --danger: #b91c1c;
+  --warn: #b45309;
+  color-scheme: light;
+}
+
+@mixin dark-tokens {
+  --page: #0a120e;
+  --card: #101b15;
+  --line: #21322a;
+  --ink: #e5f1e9;
+  --muted: #8ea699;
+
+  --pri: #4ade80;
+  --pri-hover: #86efac;
+  --on-pri: #052e16;
+  --soft: rgba(74, 222, 128, .12);
+  --pri-ink: #4ade80;
+
+  --side: #07100c;
+  --side-ink: #cfe3d7;
+  --side-muted: #7d9a8b;
+  --side-active: rgba(74, 222, 128, .14);
+  --side-line: rgba(255, 255, 255, .07);
+
+  --day: #fbbf24;
+  --day-soft: rgba(251, 191, 36, .14);
+  --danger: #f87171;
+  --warn: #fbbf24;
+  color-scheme: dark;
+}
+
+// ---- Output ---------------------------------------------------------------
+:root {
+  @include light-tokens;
+
+  // Layout sizes shared by the panel
+  --sidebar-w: 16rem;
+  --topbar-h: 4rem;
+}
+
+:root[data-theme="dark"] {
+  @include dark-tokens;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    @include dark-tokens;
+  }
+}

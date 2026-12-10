@@ -1,0 +1,171 @@
+@import 'tailwindcss';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+
+@theme {
+    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+        'Segoe UI Symbol', 'Noto Color Emoji';
+}
+
+@theme inline {
+    --color-app: var(--page);
+    --color-surface: var(--card);
+    --color-border: var(--line);
+    --color-ink: var(--ink);
+    --color-muted: var(--muted);
+    --color-brand: var(--pri);
+    --color-brand-hover: var(--pri-hover);
+    --color-brand-foreground: var(--on-pri);
+    --color-brand-soft: var(--soft);
+    --color-sidebar: var(--side);
+    --color-danger: var(--danger);
+    --color-warning: var(--warn);
+    --color-day: var(--day);
+    --color-day-soft: var(--day-soft);
+}
+
+@layer components {
+    .phase1-card {
+        @apply rounded-2xl border border-border bg-surface p-5 shadow-sm;
+    }
+
+    .phase1-label {
+        @apply text-sm font-medium text-ink;
+    }
+
+    .phase1-input {
+        @apply w-full rounded-xl border border-border bg-surface px-3 py-2.5 text-sm text-ink shadow-sm outline-none transition placeholder:text-muted focus:border-brand focus:ring-2 focus:ring-brand/20;
+    }
+
+    .phase1-button {
+        @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-60;
+    }
+
+    .phase1-button-primary {
+        @apply bg-brand text-brand-foreground hover:bg-brand-hover;
+    }
+
+    .phase1-button-secondary {
+        @apply border border-border bg-surface text-ink hover:bg-app;
+    }
+
+    .phase1-error {
+        @apply text-sm text-danger;
+    }
+
+    .messenger-shell {
+        height: calc(100dvh - var(--topbar-h) - 3.5rem);
+        min-height: 28rem;
+    }
+
+    @media (max-width: 40rem) {
+        .app-header-title {
+            display: none;
+        }
+    }
+
+    .messenger-container {
+        container-name: messenger;
+        container-type: inline-size;
+    }
+
+    .messenger-contacts,
+    .messenger-thread {
+        display: flex;
+    }
+
+    .messenger-details {
+        display: none;
+    }
+
+    .messenger-details-toggle {
+        display: none;
+    }
+
+    @container messenger (max-width: 41.999rem) {
+        .messenger-shell {
+            height: calc(100dvh - var(--topbar-h) - 2rem);
+            min-height: 24rem;
+        }
+
+        .messenger-shell[data-show-thread="true"] .messenger-contacts,
+        .messenger-shell:not([data-show-thread="true"]) .messenger-thread {
+            display: none;
+        }
+    }
+
+    @container messenger (min-width: 42rem) {
+        .messenger-shell {
+            grid-template-columns: 16rem minmax(0, 1fr);
+        }
+    }
+
+    @container messenger (min-width: 76rem) {
+        .messenger-shell {
+            grid-template-columns: 18rem minmax(0, 1fr);
+        }
+
+        .messenger-shell[data-show-details="true"] {
+            grid-template-columns: 18rem minmax(0, 1fr) 17rem;
+        }
+
+        .messenger-shell[data-show-details="true"] .messenger-details {
+            display: flex;
+        }
+
+        .messenger-details-toggle {
+            display: grid;
+        }
+    }
+
+    .sidebar-account-menu > summary {
+        list-style: none;
+    }
+
+    .branch-switcher > summary {
+        list-style: none;
+    }
+
+    .header-popover > summary {
+        list-style: none;
+    }
+
+    .sidebar-account-menu > summary::-webkit-details-marker,
+    .branch-switcher > summary::-webkit-details-marker,
+    .header-popover > summary::-webkit-details-marker {
+        display: none;
+    }
+
+    .sidebar-account-panel,
+    .branch-switcher-menu,
+    .header-popover-menu {
+        display: none;
+    }
+
+    .sidebar-account-menu[open] > .sidebar-account-panel,
+    .branch-switcher[open] > .branch-switcher-menu,
+    .header-popover[open] > .header-popover-menu {
+        display: grid;
+    }
+
+    .sidebar-account-menu[open] .sidebar-account-caret,
+    .branch-switcher[open] .branch-switcher-caret {
+        transform: rotate(180deg);
+    }
+
+    #sidebar,
+    #sidebar .sidebar-content,
+    #sidebar .sidebar-footer,
+    #sidebar .sidebar-content a,
+    .sidebar-account-menu {
+        min-width: 0;
+    }
+
+    #sidebar .sidebar-content a > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
