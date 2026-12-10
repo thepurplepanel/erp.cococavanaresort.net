@@ -53,7 +53,12 @@ class BillingDocumentControllerTest extends TestCase
 
     public function test_issued_invoice_renders_snapshot_lines_and_print_action(): void
     {
-        $branch = Branch::factory()->create();
+        $branch = Branch::factory()->create([
+            'phone' => '+63 900 000 0000',
+            'email' => 'billing@example.test',
+            'facebook_url' => 'https://facebook.com/cococavana',
+            'instagram_url' => 'https://instagram.com/cococavana',
+        ]);
         $folio = Folio::factory()->for($branch)->create(['folio_no' => 'FOL-INVOICE']);
         $folioItem = FolioItem::factory()->for($folio)->create([
             'description' => 'Room accommodation',
@@ -79,13 +84,31 @@ class BillingDocumentControllerTest extends TestCase
         Payment::factory()->for($folio)->create(['amount' => 5_000]);
         $user = $this->userWithPermissions($branch, ['billing.view']);
 
-        $this->actingAs($user)
+        $response = $this->actingAs($user)
             ->get(route('billing.invoices.show', $invoice))
-            ->assertOk()
+            ->assertOk();
+
+        $response
             ->assertSeeText('INV-BR-0001')
             ->assertSeeText('Room accommodation')
             ->assertSeeText('PHP 115.00')
-            ->assertSeeText('PHP 65.00');
+            ->assertSeeText('PHP 65.00')
+            ->assertSeeText('Phone')
+            ->assertSeeText('+63 900 000 0000')
+            ->assertSeeText('Email')
+            ->assertSeeText('billing@example.test')
+            ->assertSeeText('Facebook')
+            ->assertSeeText('https://facebook.com/cococavana')
+            ->assertSeeText('Instagram')
+            ->assertSeeText('https://instagram.com/cococavana')
+            ->assertDontSee('href="https://facebook.com/cococavana"', false);
+
+        $invoiceTotalPosition = strpos($response->getContent(), 'Invoice total');
+        $facebookUrlPosition = strpos($response->getContent(), 'https://facebook.com/cococavana');
+
+        $this->assertIsInt($invoiceTotalPosition);
+        $this->assertIsInt($facebookUrlPosition);
+        $this->assertGreaterThan($invoiceTotalPosition, $facebookUrlPosition);
 
         $this->get(route('billing.folios.show', $folio))
             ->assertOk()

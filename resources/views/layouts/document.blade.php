@@ -114,17 +114,67 @@
                 letter-spacing: 0.08em;
             }
 
-            .document-social-links {
-                display: flex;
-                flex-wrap: wrap;
-                gap: 0.35rem 0.85rem;
-                margin-top: 0.5rem;
+            .document-footer {
+                margin-top: 2rem;
+                border-top: 1px solid var(--document-border);
+                padding-top: 1rem;
+                color: var(--document-muted);
+                font-size: 0.7rem;
+                text-align: center;
             }
 
-            .document-social-links a {
+            .document-footer-name {
                 color: var(--document-navy);
-                text-decoration: underline;
-                text-underline-offset: 2px;
+                font-family: Georgia, "Times New Roman", serif;
+                font-size: 0.95rem;
+                font-weight: 600;
+            }
+
+            .document-footer-contact {
+                display: flex;
+                flex-wrap: wrap;
+                justify-content: center;
+                gap: 0.35rem 1rem;
+                margin-top: 0.45rem;
+            }
+
+            .document-footer-contact-item {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 0.25rem;
+            }
+
+            .document-footer-contact-label,
+            .document-footer-social-label {
+                color: var(--document-navy);
+                font-size: 0.62rem;
+                font-weight: 700;
+                letter-spacing: 0.07em;
+                text-transform: uppercase;
+            }
+
+            .document-footer-social-links {
+                display: grid;
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 0.65rem 1rem;
+                margin-top: 0.85rem;
+                text-align: left;
+            }
+
+            .document-footer-social-item {
+                display: flex;
+                min-width: 0;
+                flex-direction: column;
+                gap: 0.15rem;
+                border-inline-start: 2px solid var(--document-gold);
+                padding-inline-start: 0.55rem;
+            }
+
+            .document-footer-social-url {
+                overflow-wrap: anywhere;
+                color: var(--document-muted);
+                font-size: 0.65rem;
+                line-height: 1.35;
             }
 
             .document-table {
@@ -196,6 +246,16 @@
                 .document-keep-together {
                     break-inside: avoid;
                 }
+
+                .document-footer {
+                    break-inside: avoid;
+                }
+            }
+
+            @media screen and (max-width: 640px) {
+                .document-footer-social-links {
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                }
             }
         </style>
     </head>
@@ -214,31 +274,6 @@
                         @if ($branch->address)
                             <p class="text-sm text-muted">{{ $branch->address }}</p>
                         @endif
-                        <div class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
-                            @if ($branch->phone)
-                                <span>{{ $branch->phone }}</span>
-                            @endif
-                            @if ($branch->email)
-                                <span>{{ $branch->email }}</span>
-                            @endif
-                        </div>
-                        @php
-                            $branchSocialLinks = collect([
-                                'Facebook' => $branch->facebook_url,
-                                'Instagram' => $branch->instagram_url,
-                                'TikTok' => $branch->tiktok_url,
-                                'Messenger' => $branch->messenger_url,
-                                'WhatsApp' => $branch->whatsapp_url,
-                                'Viber' => $branch->viber_url,
-                            ])->filter();
-                        @endphp
-                        @if ($branchSocialLinks->isNotEmpty())
-                            <div class="document-social-links text-xs">
-                                @foreach ($branchSocialLinks as $label => $url)
-                                    <a href="{{ $url }}">{{ $label }}</a>
-                                @endforeach
-                            </div>
-                        @endif
                     </div>
                     <div class="document-logo">
                         @if ($branch->logo_path)
@@ -251,11 +286,43 @@
 
                 @yield('document')
 
-                <footer class="mt-10 border-t border-border pt-4 text-center text-xs text-muted">
-                    {{ $branch->name }}
+                @php
+                    $branchSocialLinks = collect([
+                        'Facebook' => $branch->facebook_url,
+                        'Instagram' => $branch->instagram_url,
+                        'TikTok' => $branch->tiktok_url,
+                        'Messenger' => $branch->messenger_url,
+                        'WhatsApp' => $branch->whatsapp_url,
+                        'Viber' => $branch->viber_url,
+                    ])->filter();
+                @endphp
+                <footer class="document-footer">
+                    <p class="document-footer-name">{{ $branch->name }}</p>
                     @if ($branch->phone || $branch->email)
-                        · Contact
-                        {{ collect([$branch->phone, $branch->email])->filter()->implode(' · ') }}
+                        <div class="document-footer-contact">
+                            @if ($branch->phone)
+                                <span class="document-footer-contact-item">
+                                    <span class="document-footer-contact-label">Phone</span>
+                                    <span>{{ $branch->phone }}</span>
+                                </span>
+                            @endif
+                            @if ($branch->email)
+                                <span class="document-footer-contact-item">
+                                    <span class="document-footer-contact-label">Email</span>
+                                    <span>{{ $branch->email }}</span>
+                                </span>
+                            @endif
+                        </div>
+                    @endif
+                    @if ($branchSocialLinks->isNotEmpty())
+                        <div class="document-footer-social-links" aria-label="Branch social media links">
+                            @foreach ($branchSocialLinks as $label => $url)
+                                <div class="document-footer-social-item">
+                                    <span class="document-footer-social-label">{{ $label }}</span>
+                                    <span class="document-footer-social-url">{{ $url }}</span>
+                                </div>
+                            @endforeach
+                        </div>
                     @endif
                 </footer>
             </div>
