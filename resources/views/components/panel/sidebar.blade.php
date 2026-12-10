@@ -155,6 +155,52 @@
             </div>
         @endcanany
 
+        @canany(['reservations.view', 'guests.view', 'companies.view'])
+            <div role="group" aria-labelledby="sidebar-front-desk-heading">
+                <h2 id="sidebar-front-desk-heading" class="m-0 px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--side-muted)]">Front desk</h2>
+                <div class="space-y-1">
+                    @can('reservations.view')
+                        <details class="group" @if (request()->routeIs('reservations*')) open @endif>
+                            <summary
+                                @class([
+                                    'flex w-full cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-[var(--side-ink)] transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand [&::-webkit-details-marker]:hidden',
+                                    'bg-white/10 text-white' => request()->routeIs('reservations*'),
+                                ])
+                            >
+                                <span class="flex min-w-0 items-center gap-3">
+                                    <x-panel.icon name="reservations" class="size-5 shrink-0" />
+                                    <span>Reservations</span>
+                                </span>
+                                <x-panel.icon name="chevron-down" class="size-4 shrink-0 transition-transform group-open:rotate-180" stroke-width="1.8" />
+                            </summary>
+                            <div class="ml-4 mt-1 flex flex-col gap-1 border-l border-white/10 pl-2">
+                                <a href="{{ route('reservations') }}" @class(['active' => request()->routeIs('reservations', 'reservations.create')]) @if (request()->routeIs('reservations', 'reservations.create')) aria-current="page" @endif>
+                                    <span>Bookings</span>
+                                </a>
+                                <a href="{{ route('reservations.availability') }}" @class(['active' => request()->routeIs('reservations.availability')]) @if (request()->routeIs('reservations.availability')) aria-current="page" @endif>
+                                    <span>Availability</span>
+                                </a>
+                            </div>
+                        </details>
+                    @endcan
+
+                    @can('guests.view')
+                        <a href="{{ route('guests') }}" @class(['active' => request()->routeIs('guests*')]) @if (request()->routeIs('guests*')) aria-current="page" @endif>
+                            <x-panel.icon name="guests" class="size-5" />
+                            <span>Guests</span>
+                        </a>
+                    @endcan
+
+                    @can('companies.view')
+                        <a href="{{ route('companies') }}" @class(['active' => request()->routeIs('companies*')]) @if (request()->routeIs('companies*')) aria-current="page" @endif>
+                            <x-panel.icon name="companies" class="size-5" />
+                            <span>Companies</span>
+                        </a>
+                    @endcan
+                </div>
+            </div>
+        @endcanany
+
         @canany(['users.view', 'roles.view', 'settings.view'])
             <div role="group" aria-labelledby="sidebar-administration-heading">
                 <h2 id="sidebar-administration-heading" class="m-0 px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--side-muted)]">Administration</h2>

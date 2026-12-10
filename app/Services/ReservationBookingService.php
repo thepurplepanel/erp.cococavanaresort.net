@@ -1,0 +1,508 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\ReservationRoomStatus;
+use App\Enums\ReservationSource;
+use App\Enums\ReservationStatus;
+use App\Enums\ReservationStayType;
+use App\Enums\RoomNightStatus;
+use App\Events\GuestCheckedIn;
+use App\Events\GuestCheckedOut;
+use App\Events\ReservationConfirmed;
+use App\Models\Branch;
+use App\Models\Company;
+use App\Models\Guest;
+use App\Models\PromoCode;
+use App\Models\RatePlan;
+use App\Models\Reservation;
+use App\Models\ReservationRoom;
+use App\Models\Room;
+use App\Models\RoomBlock;
+use App\Models\RoomNight;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+class ReservationBookingService
+{
+    public function __construct(private readonly ReservationAvailability $availability) {}
+
+    /**
+     * @param array{
+     *     guest_id: int,
+     *     company_id?: int|null,
+     *     promo_code_id?: int|null,
+     *     source?: string,
+     *     status?: string,
+     *     check_in: string,
+     *     check_out: string,
+     *     deposit_required?: int,
+     *     special_requests?: string|null
+     * } $reservationData
+     * @param array<int, array{
+     *     room_id: int,
+     *     rate_plan_id: int,
+     *     stay_type: string,
+     *     adults: int,
+     *     children?: int,
+     *     infants?: int,
+     *     guest_ids?: array<int, int>
+     * }> $roomSelections
+     */
+    public function create(
+        Branch $branch,
+        array $reservationData,
+        array $roomSelections,
+        ?User $createdBy = null,
+    ): Reservation {
+        return DB::transaction(function () use ($branch, $reservationData, $roomSelections, $createdBy): Reservation {
+            if ($createdBy !== null && ! $branch->users()->whereKey($createdBy->getKey())->exists()) {
+                throw new AuthorizationException('You are not assigned to this branch.');
+            }
+
+            if ($roomSelections === []) {
+                throw ValidationException::withMessages([
+                    'rooms' => 'Select at least one room.',
+                ]);
+            }
+
+            $checkIn = CarbonImmutable::parse($reservationData['check_in'])->startOfDay();
+            $checkOut = CarbonImmutable::parse($reservationData['check_out'])->startOfDay();
+            $guest = Guest::query()
+                ->where('organization_id', $branch->organization_id)
+                ->findOrFail($reservationData['guest_id']);
+
+            if (isset($reservationData['company_id'])) {
+                Company::query()
+                    ->where('organization_id', $branch->organization_id)
+                    ->findOrFail($reservationData['company_id']);
+            }
+
+            $source = $this->reservationSource($reservationData['source'] ?? ReservationSource::WalkIn->value);
+            $status = $this->initialReservationStatus($reservationData['status'] ?? ReservationStatus::Pending->value);
+            $roomIds = array_column($roomSelections, 'room_id');
+
+            if (count($roomIds) !== count(array_unique($roomIds))) {
+                throw ValidationException::withMessages([
+                    'rooms' => 'A room can only be selected once for a reservation.',
+                ]);
+            }
+
+            $preparedRooms = [];
+            $grossTotal = 0;
+            $totalAdults = 0;
+            $totalChildren = 0;
+
+            foreach ($roomSelections as $selection) {
+                $stayType = $this->stayType($selection['stay_type'] ?? null);
+                $this->assertValidDates($stayType, $checkIn, $checkOut);
+
+                $room = $branch->rooms()
+                    ->where('is_active', true)
+                    ->where('status', 'available')
+                    ->lockForUpdate()
+                    ->findOrFail($selection['room_id']);
+                $ratePlan = $branch->ratePlans()
+                    ->where('is_active', true)
+                    ->lockForUpdate()
+                    ->findOrFail($selection['rate_plan_id']);
+
+                if ($room->stay_types !== 'both' && $room->stay_types !== $stayType->value) {
+                    throw ValidationException::withMessages([
+                        'stay_type' => "Room {$room->number} does not support the selected stay type.",
+                    ]);
+                }
+
+                $adults = (int) $selection['adults'];
+                $children = (int) ($selection['children'] ?? 0);
+                $infants = (int) ($selection['infants'] ?? 0);
+                $this->assertCapacity($room, $adults, $children, $infants);
+                $this->availability->assertAvailable($branch, $room, $stayType, $checkIn, $checkOut);
+
+                $quote = $this->availability->quote(
+                    $branch,
+                    $room,
+                    $ratePlan,
+                    $stayType,
+                    $checkIn,
+                    $checkOut,
+                    $adults,
+                    $children,
+                );
+
+                $preparedRooms[] = [
+                    'room' => $room,
+                    'rate_plan' => $ratePlan,
+                    'stay_type' => $stayType,
+                    'adults' => $adults,
+                    'children' => $children,
+                    'infants' => $infants,
+                    'quote' => $quote,
+                    'guest_ids' => $selection['guest_ids'] ?? [$guest->getKey()],
+                ];
+                $grossTotal += $quote['amount'];
+                $totalAdults += $adults;
+                $totalChildren += $children;
+            }
+
+            $promoCode = $this->resolvePromoCode(
+                $branch,
+                $reservationData['promo_code_id'] ?? null,
+                $preparedRooms,
+                $checkIn,
+                $checkOut,
+            );
+            $discount = $this->discountAmount($promoCode, $grossTotal);
+
+            $reservation = $branch->reservations()->create([
+                'guest_id' => $guest->getKey(),
+                'company_id' => $reservationData['company_id'] ?? null,
+                'promo_code_id' => $promoCode?->getKey(),
+                'code' => 'RES-'.Str::upper((string) Str::uuid()),
+                'source' => $source,
+                'status' => $status,
+                'check_in' => $checkIn->toDateString(),
+                'check_out' => $checkOut->toDateString(),
+                'adults' => $totalAdults,
+                'children' => $totalChildren,
+                'total_amount' => $grossTotal - $discount,
+                'discount_amount' => $discount,
+                'deposit_required' => max(0, (int) ($reservationData['deposit_required'] ?? 0)),
+                'special_requests' => $reservationData['special_requests'] ?? null,
+                'created_by' => $createdBy?->getKey(),
+            ]);
+
+            foreach ($preparedRooms as $preparedRoom) {
+                /** @var Room $room */
+                $room = $preparedRoom['room'];
+                /** @var ReservationStayType $stayType */
+                $stayType = $preparedRoom['stay_type'];
+                $quote = $preparedRoom['quote'];
+
+                $reservationRoom = $branch->reservationRooms()->create([
+                    'reservation_id' => $reservation->getKey(),
+                    'room_id' => $room->getKey(),
+                    'rate_plan_id' => $preparedRoom['rate_plan']->getKey(),
+                    'stay_type' => $stayType,
+                    'check_in' => $checkIn->toDateString(),
+                    'check_out' => $checkOut->toDateString(),
+                    'adults' => $preparedRoom['adults'],
+                    'children' => $preparedRoom['children'],
+                    'infants' => $preparedRoom['infants'],
+                    'extra_adults' => $quote['extra_adults'],
+                    'extra_children' => $quote['extra_children'],
+                    'extra_amount' => $quote['extra_amount'],
+                    'total_amount' => $quote['amount'],
+                    'status' => ReservationRoomStatus::Reserved,
+                ]);
+
+                $this->attachGuests($branch, $reservationRoom, $preparedRoom['guest_ids'], $guest);
+
+                foreach ($this->availability->blockSlots($stayType, $checkIn, $checkOut) as $slot) {
+                    $branch->roomBlocks()->create([
+                        'room_id' => $room->getKey(),
+                        'block_date' => $slot['date']->toDateString(),
+                        'period' => $slot['period'],
+                        'reservation_room_id' => $reservationRoom->getKey(),
+                    ]);
+                }
+
+                foreach ($quote['stay_dates'] as $stayDate) {
+                    $branch->roomNights()->create([
+                        'room_id' => $room->getKey(),
+                        'stay_date' => $stayDate['date']->toDateString(),
+                        'reservation_room_id' => $reservationRoom->getKey(),
+                        'rate_amount' => $stayDate['amount'],
+                        'status' => RoomNightStatus::Held,
+                    ]);
+                }
+            }
+
+            if ($promoCode !== null) {
+                $promoCode->increment('used_count');
+            }
+
+            if ($status === ReservationStatus::Confirmed) {
+                ReservationConfirmed::dispatch($reservation);
+            }
+
+            return $reservation->load(['guest', 'company', 'rooms.room', 'rooms.ratePlan']);
+        }, attempts: 3);
+    }
+
+    public function confirm(Branch $branch, Reservation $reservation): Reservation
+    {
+        return $this->transition($branch, $reservation, ReservationStatus::Confirmed);
+    }
+
+    public function checkIn(Branch $branch, Reservation $reservation): Reservation
+    {
+        return $this->transition($branch, $reservation, ReservationStatus::CheckedIn);
+    }
+
+    public function checkOut(Branch $branch, Reservation $reservation): Reservation
+    {
+        return $this->transition($branch, $reservation, ReservationStatus::CheckedOut);
+    }
+
+    public function cancel(Branch $branch, Reservation $reservation): Reservation
+    {
+        return $this->transition($branch, $reservation, ReservationStatus::Cancelled);
+    }
+
+    public function markNoShow(Branch $branch, Reservation $reservation): Reservation
+    {
+        return $this->transition($branch, $reservation, ReservationStatus::NoShow);
+    }
+
+    private function transition(
+        Branch $branch,
+        Reservation $reservation,
+        ReservationStatus $target,
+    ): Reservation {
+        return DB::transaction(function () use ($branch, $reservation, $target): Reservation {
+            $lockedReservation = $branch->reservations()
+                ->lockForUpdate()
+                ->findOrFail($reservation->getKey());
+            $current = $lockedReservation->status;
+
+            $allowedTransitions = [
+                ReservationStatus::Pending->value => [
+                    ReservationStatus::Confirmed,
+                    ReservationStatus::Cancelled,
+                    ReservationStatus::NoShow,
+                ],
+                ReservationStatus::Confirmed->value => [
+                    ReservationStatus::CheckedIn,
+                    ReservationStatus::Cancelled,
+                    ReservationStatus::NoShow,
+                ],
+                ReservationStatus::CheckedIn->value => [
+                    ReservationStatus::CheckedOut,
+                ],
+            ];
+
+            if (! in_array($target, $allowedTransitions[$current->value] ?? [], true)) {
+                throw ValidationException::withMessages([
+                    'status' => "A reservation cannot move from {$current->value} to {$target->value}.",
+                ]);
+            }
+
+            $lockedReservation->status = $target;
+            $lockedReservation->save();
+            $roomIds = $lockedReservation->rooms()->pluck('id');
+
+            if ($target === ReservationStatus::CheckedIn) {
+                $lockedReservation->rooms()->update(['status' => ReservationRoomStatus::InHouse->value]);
+                RoomNight::query()
+                    ->where('branch_id', $branch->getKey())
+                    ->whereIn('reservation_room_id', $roomIds)
+                    ->update(['status' => RoomNightStatus::Occupied->value]);
+                GuestCheckedIn::dispatch($lockedReservation);
+            } elseif ($target === ReservationStatus::CheckedOut) {
+                $lockedReservation->rooms()->update(['status' => ReservationRoomStatus::Completed->value]);
+                RoomBlock::query()
+                    ->where('branch_id', $branch->getKey())
+                    ->whereIn('reservation_room_id', $roomIds)
+                    ->delete();
+                GuestCheckedOut::dispatch($lockedReservation);
+            } elseif (in_array($target, [ReservationStatus::Cancelled, ReservationStatus::NoShow], true)) {
+                $lockedReservation->rooms()->update(['status' => ReservationRoomStatus::Cancelled->value]);
+                RoomBlock::query()
+                    ->where('branch_id', $branch->getKey())
+                    ->whereIn('reservation_room_id', $roomIds)
+                    ->delete();
+                RoomNight::query()
+                    ->where('branch_id', $branch->getKey())
+                    ->whereIn('reservation_room_id', $roomIds)
+                    ->delete();
+            } elseif ($target === ReservationStatus::Confirmed) {
+                ReservationConfirmed::dispatch($lockedReservation);
+            }
+
+            return $lockedReservation->refresh()->load(['guest', 'company', 'rooms.room', 'rooms.ratePlan']);
+        }, attempts: 3);
+    }
+
+    /**
+     * @param  array<int, array{rate_plan: RatePlan}>  $preparedRooms
+     */
+    private function resolvePromoCode(
+        Branch $branch,
+        ?int $promoCodeId,
+        array $preparedRooms,
+        CarbonImmutable $checkIn,
+        CarbonImmutable $checkOut,
+    ): ?PromoCode {
+        if ($promoCodeId === null) {
+            return null;
+        }
+
+        $promoCode = PromoCode::query()
+            ->where('branch_id', $branch->getKey())
+            ->lockForUpdate()
+            ->findOrFail($promoCodeId);
+
+        $ratePlanIds = array_unique(array_map(
+            static fn (array $preparedRoom): int => (int) $preparedRoom['rate_plan']->getKey(),
+            $preparedRooms,
+        ));
+
+        if (! $promoCode->is_active) {
+            throw ValidationException::withMessages(['promo_code_id' => 'This promo code is inactive.']);
+        }
+
+        if (
+            ($promoCode->valid_from !== null && $checkIn->lessThan($promoCode->valid_from->startOfDay()))
+            || ($promoCode->valid_to !== null && $checkOut->greaterThan($promoCode->valid_to->endOfDay()))
+        ) {
+            throw ValidationException::withMessages(['promo_code_id' => 'This promo code is not valid for the selected dates.']);
+        }
+
+        if ($promoCode->usage_limit !== null && $promoCode->used_count >= $promoCode->usage_limit) {
+            throw ValidationException::withMessages(['promo_code_id' => 'This promo code has reached its usage limit.']);
+        }
+
+        if (count($ratePlanIds) !== 1 || reset($ratePlanIds) !== (int) $promoCode->rate_plan_id) {
+            throw ValidationException::withMessages([
+                'promo_code_id' => 'This promo code does not apply to the selected rate plans.',
+            ]);
+        }
+
+        return $promoCode;
+    }
+
+    private function discountAmount(?PromoCode $promoCode, int $grossTotal): int
+    {
+        if ($promoCode === null) {
+            return 0;
+        }
+
+        if ($promoCode->discount_type === 'percent') {
+            if ($promoCode->discount_value > 100) {
+                throw ValidationException::withMessages([
+                    'promo_code_id' => 'The promo code discount cannot exceed 100 percent.',
+                ]);
+            }
+
+            return intdiv($grossTotal, 100) * $promoCode->discount_value
+                + intdiv(($grossTotal % 100) * $promoCode->discount_value, 100);
+        }
+
+        return min($grossTotal, $promoCode->discount_value);
+    }
+
+    /**
+     * @param  array<int, int>  $guestIds
+     */
+    private function attachGuests(
+        Branch $branch,
+        ReservationRoom $reservationRoom,
+        array $guestIds,
+        Guest $leadGuest,
+    ): void {
+        $guestIds = array_values(array_unique(array_map('intval', $guestIds)));
+
+        if ($guestIds === []) {
+            throw ValidationException::withMessages([
+                'guest_ids' => 'Select at least one guest for each room.',
+            ]);
+        }
+
+        $validGuestIds = Guest::query()
+            ->where('organization_id', $branch->organization_id)
+            ->whereIn('id', $guestIds)
+            ->pluck('id')
+            ->map(static fn (int|string $id): int => (int) $id)
+            ->all();
+
+        if (count($validGuestIds) !== count($guestIds)) {
+            throw ValidationException::withMessages([
+                'guest_ids' => 'Guests must belong to the same organization as the selected branch.',
+            ]);
+        }
+
+        $pivot = [];
+
+        foreach ($guestIds as $guestId) {
+            $pivot[$guestId] = ['is_primary' => $guestId === $leadGuest->getKey()];
+        }
+
+        if (! in_array($leadGuest->getKey(), $guestIds, true)) {
+            $firstGuestId = $guestIds[0];
+            $pivot[$firstGuestId]['is_primary'] = true;
+        }
+
+        $reservationRoom->guests()->sync($pivot);
+    }
+
+    private function assertCapacity(Room $room, int $adults, int $children, int $infants): void
+    {
+        if (
+            $adults < 1
+            || $children < 0
+            || $infants < 0
+            || $adults > $room->max_adults
+            || $children > $room->max_children
+            || $adults + $children + $infants > $room->max_occupancy
+        ) {
+            throw ValidationException::withMessages([
+                'rooms' => 'The selected room does not have capacity for the requested guests.',
+            ]);
+        }
+    }
+
+    private function assertValidDates(
+        ReservationStayType $stayType,
+        CarbonImmutable $checkIn,
+        CarbonImmutable $checkOut,
+    ): void {
+        if (
+            ($stayType === ReservationStayType::Night && $checkOut->lessThanOrEqualTo($checkIn))
+            || ($stayType === ReservationStayType::Day && ! $checkOut->equalTo($checkIn))
+        ) {
+            throw ValidationException::withMessages([
+                'check_out' => 'The check-out date is invalid for the selected stay type.',
+            ]);
+        }
+    }
+
+    private function reservationSource(mixed $source): ReservationSource
+    {
+        if (! is_string($source) || ($enum = ReservationSource::tryFrom($source)) === null) {
+            throw ValidationException::withMessages(['source' => 'Select a valid reservation source.']);
+        }
+
+        return $enum;
+    }
+
+    private function initialReservationStatus(mixed $status): ReservationStatus
+    {
+        if (! is_string($status)) {
+            throw ValidationException::withMessages(['status' => 'Select a valid reservation status.']);
+        }
+
+        $enum = ReservationStatus::tryFrom($status);
+
+        if (! in_array($enum, [ReservationStatus::Pending, ReservationStatus::Confirmed], true)) {
+            throw ValidationException::withMessages([
+                'status' => 'A new reservation must be pending or confirmed.',
+            ]);
+        }
+
+        return $enum;
+    }
+
+    private function stayType(mixed $stayType): ReservationStayType
+    {
+        if (! is_string($stayType) || ($enum = ReservationStayType::tryFrom($stayType)) === null) {
+            throw ValidationException::withMessages(['stay_type' => 'Select a valid stay type.']);
+        }
+
+        return $enum;
+    }
+}

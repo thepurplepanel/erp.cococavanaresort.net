@@ -35,6 +35,17 @@
             <path d="M3 3v18h18"/>
             <path d="m7 14 4-4 3 3 6-7"/>
             @break
+        @case('reservations')
+            <rect x="3" y="5" width="18" height="16" rx="2"/>
+            <path d="M16 3v4M8 3v4M3 10h18M8 14h3M8 17h6"/>
+            @break
+        @case('guests')
+            <circle cx="9" cy="8" r="3"/>
+            <path d="M3 20v-1a6 6 0 0 1 12 0v1M16 5.2a3 3 0 0 1 0 5.6M18 14a5 5 0 0 1 3 4.6V20"/>
+            @break
+        @case('companies')
+            <path d="M3 21h18M5 21V7l7-4 7 4v14M9 10h.01M15 10h.01M9 14h.01M15 14h.01M10 21v-4h4v4"/>
+            @break
         @case('team')
             <path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
             <circle cx="10" cy="7" r="4"/>

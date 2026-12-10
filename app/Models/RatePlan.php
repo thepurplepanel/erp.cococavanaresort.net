@@ -50,6 +50,11 @@ class RatePlan extends Model
         return $this->hasMany(RateRestriction::class);
     }
 
+    public function reservationRooms(): HasMany
+    {
+        return $this->hasMany(ReservationRoom::class);
+    }
+
     protected function casts(): array
     {
         return [

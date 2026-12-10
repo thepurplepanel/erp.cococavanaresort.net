@@ -195,7 +195,7 @@ class PhaseOneFoundationTest extends TestCase
         $user = User::factory()->create();
         $user->branches()->attach([$mainBranch->id, $northBranch->id]);
         $permission = Permission::create([
-            'name' => 'reservations.view',
+            'name' => 'reports.view',
             'guard_name' => 'web',
         ]);
 
@@ -204,7 +204,7 @@ class PhaseOneFoundationTest extends TestCase
         $mainRole->givePermissionTo($permission);
         $user->assignRole($mainRole);
         $user->givePermissionTo($permission);
-        $this->assertTrue($user->can('reservations.view'));
+        $this->assertTrue($user->can('reports.view'));
 
         setPermissionsTeamId($northBranch->id);
         $northRole = Role::create(['name' => 'manager', 'guard_name' => 'web']);
@@ -212,7 +212,7 @@ class PhaseOneFoundationTest extends TestCase
         $user->refresh();
 
         $this->assertTrue($user->hasRole('manager'));
-        $this->assertFalse($user->can('reservations.view'));
+        $this->assertFalse($user->can('reports.view'));
     }
 
     public function test_current_branch_middleware_sets_and_restores_the_permission_team(): void

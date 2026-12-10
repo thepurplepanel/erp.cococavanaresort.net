@@ -91,6 +91,26 @@ class Branch extends Model
         return $this->hasMany(RateRestriction::class);
     }
 
+    public function reservations(): HasMany
+    {
+        return $this->hasMany(Reservation::class);
+    }
+
+    public function reservationRooms(): HasMany
+    {
+        return $this->hasMany(ReservationRoom::class);
+    }
+
+    public function roomBlocks(): HasMany
+    {
+        return $this->hasMany(RoomBlock::class);
+    }
+
+    public function roomNights(): HasMany
+    {
+        return $this->hasMany(RoomNight::class);
+    }
+
     public function taxRules(): HasMany
     {
         return $this->hasMany(TaxRule::class);

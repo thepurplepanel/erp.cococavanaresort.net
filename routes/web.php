@@ -21,6 +21,15 @@ Route::middleware(['auth', SetCurrentBranch::class])->group(function () {
     Route::livewire('/branches/organization/edit', 'pages::branches.organization.form')->middleware('can:organizations.manage')->name('branches.organization.edit');
     Route::livewire('/branches/{branch}/edit', 'pages::branches.form')->middleware('can:branches.manage')->name('branches.edit');
     Route::livewire('/branches', 'pages::branches.index')->middleware('can:branches.view')->name('branches');
+    Route::livewire('/reservations/create', 'pages::reservations.form')->middleware('can:reservations.manage')->name('reservations.create');
+    Route::livewire('/reservations/availability', 'pages::reservations.availability')->middleware('can:reservations.view')->name('reservations.availability');
+    Route::livewire('/reservations', 'pages::reservations.index')->middleware('can:reservations.view')->name('reservations');
+    Route::livewire('/guests/create', 'pages::guests.form')->middleware('can:guests.manage')->name('guests.create');
+    Route::livewire('/guests/{guest}/edit', 'pages::guests.form')->middleware('can:guests.manage')->name('guests.edit');
+    Route::livewire('/guests', 'pages::guests.index')->middleware('can:guests.view')->name('guests');
+    Route::livewire('/companies/create', 'pages::companies.form')->middleware('can:companies.manage')->name('companies.create');
+    Route::livewire('/companies/{company}/edit', 'pages::companies.form')->middleware('can:companies.manage')->name('companies.edit');
+    Route::livewire('/companies', 'pages::companies.index')->middleware('can:companies.view')->name('companies');
     Route::livewire('/rooms/create', 'pages::rooms.form')->middleware('can:rooms.manage')->name('rooms.create');
     Route::livewire('/rooms/{room}/edit', 'pages::rooms.form')->middleware('can:rooms.manage')->name('rooms.edit');
     Route::livewire('/rooms/categories', 'pages::rooms.categories.index')->middleware('can:rooms.view')->name('rooms.categories');
