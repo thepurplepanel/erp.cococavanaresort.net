@@ -174,6 +174,43 @@ class PhaseFourBillingTest extends TestCase
         $this->assertModelExists($folioItem);
     }
 
+    public function test_pending_reservation_folio_displays_booking_balance_separately_from_ledger_balance(): void
+    {
+        $branch = Branch::factory()->create(['currency' => 'PHP']);
+        $reservation = Reservation::factory()
+            ->for($branch)
+            ->create([
+                'status' => ReservationStatus::Pending,
+                'total_amount' => 20_000,
+                'deposit_required' => 5_000,
+            ]);
+        $user = $this->userWithPermissions($branch, ['billing.view', 'billing.manage']);
+        $folio = app(FolioService::class)->openForReservation($branch, $reservation);
+        $paymentMethod = $branch->paymentMethods()->create([
+            'name' => 'Cash desk',
+            'type' => 'cash',
+            'is_active' => true,
+        ]);
+        app(PaymentService::class)->record(
+            $branch,
+            $folio,
+            $paymentMethod->getKey(),
+            3_000,
+            PaymentType::Deposit,
+            null,
+            $user,
+        );
+
+        $this->actingAs($user)
+            ->get(route('billing.folios.show', $folio->getKey()))
+            ->assertOk()
+            ->assertSeeText('Reservation balance due')
+            ->assertSeeText('PHP 170.00')
+            ->assertSeeText('Down payment before confirmation: PHP 50.00')
+            ->assertSeeText('Folio ledger balance')
+            ->assertSeeText('PHP -30.00');
+    }
+
     public function test_billing_routes_are_permission_protected_and_folios_are_branch_scoped(): void
     {
         $branch = Branch::factory()->create();

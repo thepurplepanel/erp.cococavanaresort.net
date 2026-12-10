@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Enums\PaymentStatus;
+use App\Enums\PaymentType;
 use App\Enums\ReservationRoomStatus;
 use App\Enums\ReservationSource;
 use App\Enums\ReservationStatus;
@@ -10,6 +12,7 @@ use App\Enums\RoomNightStatus;
 use App\Events\GuestCheckedIn;
 use App\Events\GuestCheckedOut;
 use App\Events\ReservationConfirmed;
+use App\Events\ReservationCreated;
 use App\Models\Branch;
 use App\Models\Company;
 use App\Models\Guest;
@@ -88,6 +91,20 @@ class ReservationBookingService
             );
             $discount = $this->discountAmount($promoCode, $prepared['gross_total']);
             $this->allocateDiscount($preparedRooms, $discount, $prepared['gross_total']);
+            $totalAmount = $prepared['gross_total'] - $discount;
+            $depositRequired = max(0, (int) ($reservationData['deposit_required'] ?? 0));
+
+            if ($depositRequired > $totalAmount) {
+                throw ValidationException::withMessages([
+                    'deposit_required' => 'The required down payment cannot exceed the reservation total.',
+                ]);
+            }
+
+            if ($status === ReservationStatus::Confirmed && $depositRequired > 0) {
+                throw ValidationException::withMessages([
+                    'status' => 'A reservation with a required down payment must remain pending until payment is received.',
+                ]);
+            }
 
             $reservation = $branch->reservations()->create([
                 'guest_id' => $guest->getKey(),
@@ -100,9 +117,9 @@ class ReservationBookingService
                 'check_out' => $checkOut->toDateString(),
                 'adults' => $prepared['total_adults'],
                 'children' => $prepared['total_children'],
-                'total_amount' => $prepared['gross_total'] - $discount,
+                'total_amount' => $totalAmount,
                 'discount_amount' => $discount,
-                'deposit_required' => max(0, (int) ($reservationData['deposit_required'] ?? 0)),
+                'deposit_required' => $depositRequired,
                 'special_requests' => $reservationData['special_requests'] ?? null,
                 'created_by' => $createdBy?->getKey(),
             ]);
@@ -115,6 +132,8 @@ class ReservationBookingService
 
             if ($status === ReservationStatus::Confirmed) {
                 ReservationConfirmed::dispatch($reservation);
+            } else {
+                ReservationCreated::dispatch($reservation);
             }
 
             return $reservation->load(['guest', 'company', 'rooms.room', 'rooms.ratePlan']);
@@ -244,6 +263,14 @@ class ReservationBookingService
             );
             $discount = $this->discountAmount($promoCode, $prepared['gross_total']);
             $this->allocateDiscount($preparedRooms, $discount, $prepared['gross_total']);
+            $totalAmount = $prepared['gross_total'] - $discount;
+            $depositRequired = max(0, (int) ($reservationData['deposit_required'] ?? 0));
+
+            if ($depositRequired > $totalAmount) {
+                throw ValidationException::withMessages([
+                    'deposit_required' => 'The required down payment cannot exceed the reservation total.',
+                ]);
+            }
 
             $lockedReservation->update([
                 'guest_id' => $guest->getKey(),
@@ -254,9 +281,9 @@ class ReservationBookingService
                 'check_out' => $checkOut->toDateString(),
                 'adults' => $prepared['total_adults'],
                 'children' => $prepared['total_children'],
-                'total_amount' => $prepared['gross_total'] - $discount,
+                'total_amount' => $totalAmount,
                 'discount_amount' => $discount,
-                'deposit_required' => max(0, (int) ($reservationData['deposit_required'] ?? 0)),
+                'deposit_required' => $depositRequired,
                 'special_requests' => $reservationData['special_requests'] ?? null,
             ]);
 
@@ -520,6 +547,42 @@ class ReservationBookingService
         }
     }
 
+    private function assertRequiredDownPaymentReceived(Branch $branch, Reservation $reservation): void
+    {
+        $requiredAmount = (int) $reservation->deposit_required;
+
+        if ($requiredAmount === 0) {
+            return;
+        }
+
+        $folio = $branch->folios()
+            ->where('reservation_id', $reservation->getKey())
+            ->lockForUpdate()
+            ->first();
+        $receivedAmount = $folio === null
+            ? 0
+            : (int) $folio->payments()
+                ->where('status', PaymentStatus::Completed->value)
+                ->whereIn('type', [PaymentType::Payment->value, PaymentType::Deposit->value])
+                ->sum('amount');
+        $refundedAmount = $folio === null
+            ? 0
+            : (int) $folio->payments()
+                ->where('status', PaymentStatus::Completed->value)
+                ->where('type', PaymentType::Refund->value)
+                ->sum('amount');
+        $remainingAmount = max(0, $requiredAmount - ($receivedAmount - $refundedAmount));
+
+        if ($remainingAmount > 0) {
+            $formattedRequiredAmount = number_format($requiredAmount / 100, 2);
+            $formattedRemainingAmount = number_format($remainingAmount / 100, 2);
+
+            throw ValidationException::withMessages([
+                'status' => "A down payment of {$branch->currency} {$formattedRequiredAmount} is required before confirmation; {$branch->currency} {$formattedRemainingAmount} more is due.",
+            ]);
+        }
+    }
+
     private function transition(
         Branch $branch,
         Reservation $reservation,
@@ -551,6 +614,10 @@ class ReservationBookingService
                 throw ValidationException::withMessages([
                     'status' => "A reservation cannot move from {$current->value} to {$target->value}.",
                 ]);
+            }
+
+            if ($target === ReservationStatus::Confirmed) {
+                $this->assertRequiredDownPaymentReceived($branch, $lockedReservation);
             }
 
             $lockedReservation->status = $target;

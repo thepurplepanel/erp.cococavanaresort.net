@@ -42,7 +42,9 @@ new #[Layout('layouts.app'), Title('Folio details')] class extends Component
      *     company: ?string,
      *     reservation: ?string,
      *     reservation_status: ?string,
-     *     balance: int
+     *     balance: int,
+     *     reservation_balance: ?int,
+     *     deposit_required: ?int
      * }
      */
     public array $folioData = [];
@@ -234,7 +236,7 @@ new #[Layout('layouts.app'), Title('Folio details')] class extends Component
         $branch = $this->currentBranch($user);
         $folio = $branch->folios()
             ->with([
-                'reservation:id,guest_id,company_id,code,status',
+                'reservation:id,guest_id,company_id,code,status,total_amount,deposit_required',
                 'reservation.guest:id,first_name,last_name',
                 'guest:id,first_name,last_name',
                 'company:id,name',
@@ -283,6 +285,14 @@ new #[Layout('layouts.app'), Title('Folio details')] class extends Component
             'reservation' => $folio->reservation?->code,
             'reservation_status' => $folio->reservation?->status?->value,
             'balance' => $chargeTotal - $paymentsReceived + $refunds,
+            'reservation_balance' => in_array(
+                $folio->reservation?->status,
+                [ReservationStatus::Pending, ReservationStatus::Confirmed],
+                true,
+            )
+                ? (int) $folio->reservation->total_amount - $paymentsReceived + $refunds
+                : null,
+            'deposit_required' => $folio->reservation?->deposit_required,
         ];
         $this->items = $folio->items
             ->map(fn (FolioItem $item): array => [
@@ -370,15 +380,25 @@ new #[Layout('layouts.app'), Title('Folio details')] class extends Component
         <div role="alert" class="rounded-xl border border-danger/20 bg-danger/10 px-4 py-3 text-sm font-medium text-danger">{{ $message }}</div>
     @enderror
 
-    <section class="grid gap-4 sm:grid-cols-3">
+    <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <article class="phase1-card">
             <p class="text-sm text-muted">Folio status</p>
             <p class="mt-2 text-lg font-semibold capitalize text-ink">{{ $folioData['status'] }}</p>
         </article>
         <article class="phase1-card">
-            <p class="text-sm text-muted">Current balance</p>
+            <p class="text-sm text-muted">Folio ledger balance</p>
             <p class="mt-2 text-lg font-semibold text-ink">{{ $folioData['currency'] }} {{ number_format($folioData['balance'] / 100, 2) }}</p>
+            <p class="mt-1 text-xs text-muted">Posted charges less payments and refunds.</p>
         </article>
+        @if ($folioData['reservation_balance'] !== null)
+            <article class="phase1-card">
+                <p class="text-sm text-muted">{{ $folioData['reservation_balance'] < 0 ? 'Reservation credit' : 'Reservation balance due' }}</p>
+                <p class="mt-2 text-lg font-semibold text-ink">{{ $folioData['currency'] }} {{ number_format(abs($folioData['reservation_balance']) / 100, 2) }}</p>
+                @if ($folioData['reservation_status'] === 'pending' && $folioData['deposit_required'] > 0)
+                    <p class="mt-1 text-xs text-muted">Down payment before confirmation: {{ $folioData['currency'] }} {{ number_format($folioData['deposit_required'] / 100, 2) }}</p>
+                @endif
+            </article>
+        @endif
         <article class="phase1-card">
             <p class="text-sm text-muted">Checkout invoice</p>
             @if ($invoice)

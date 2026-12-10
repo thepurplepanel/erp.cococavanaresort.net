@@ -4,6 +4,7 @@ use App\Enums\ReservationStatus;
 use App\Models\Branch;
 use App\Models\Reservation;
 use App\Models\User;
+use App\Services\FolioService;
 use App\Services\ReservationBookingService;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -28,6 +29,11 @@ new #[Layout('layouts.app'), Title('Reservations')] class extends Component
      *     check_out: string,
      *     status: string,
      *     total_amount: int,
+     *     paid_amount: int,
+     *     balance_due: int,
+     *     deposit_required: int,
+     *     deposit_remaining: int,
+     *     currency: string,
      *     folio_id: ?int
      * }>
      */
@@ -77,6 +83,19 @@ new #[Layout('layouts.app'), Title('Reservations')] class extends Component
         session()->flash('status', 'Reservation status updated.');
     }
 
+    public function prepareReservationPayment(int $reservationId): void
+    {
+        $user = $this->authorizedUser('billing.manage');
+        $branch = $this->currentBranch($user);
+        $reservation = $branch->reservations()->findOrFail($reservationId);
+
+        abort_unless(in_array($reservation->status, [ReservationStatus::Pending, ReservationStatus::Confirmed], true), 404);
+
+        app(FolioService::class)->openForReservation($branch, $reservation);
+        $this->loadReservations();
+        session()->flash('status', 'Payment folio is ready.');
+    }
+
     private function loadReservations(): void
     {
         $user = $this->authorizedUser('reservations.view');
@@ -88,7 +107,19 @@ new #[Layout('layouts.app'), Title('Reservations')] class extends Component
                 'guest:id,first_name,last_name',
                 'company:id,name',
                 'rooms.room:id,name,number',
-                'folios:id,reservation_id',
+                'folios' => function ($query): void {
+                    $query->select('id', 'reservation_id')
+                        ->withSum([
+                            'payments as received_amount' => fn ($query) => $query
+                                ->where('status', 'completed')
+                                ->whereIn('type', ['payment', 'deposit']),
+                        ], 'amount')
+                        ->withSum([
+                            'payments as refunded_amount' => fn ($query) => $query
+                                ->where('status', 'completed')
+                                ->where('type', 'refund'),
+                        ], 'amount');
+                },
             ])
             ->when($search !== '', function ($query) use ($search): void {
                 $query->where(function ($query) use ($search): void {
@@ -106,7 +137,11 @@ new #[Layout('layouts.app'), Title('Reservations')] class extends Component
             ->limit(100);
 
         $this->reservations = $query->get()
-            ->map(fn (Reservation $reservation): array => [
+            ->map(function (Reservation $reservation) use ($branch): array {
+                $folio = $reservation->folios->first();
+                $paidAmount = (int) ($folio?->received_amount ?? 0) - (int) ($folio?->refunded_amount ?? 0);
+
+                return [
                 'id' => $reservation->id,
                 'code' => $reservation->code,
                 'guest' => trim($reservation->guest->first_name.' '.$reservation->guest->last_name),
@@ -118,8 +153,14 @@ new #[Layout('layouts.app'), Title('Reservations')] class extends Component
                 'check_out' => $reservation->check_out->toDateString(),
                 'status' => $reservation->status->value,
                 'total_amount' => $reservation->total_amount,
-                'folio_id' => $reservation->folios->first()?->id,
-            ])
+                'paid_amount' => $paidAmount,
+                'balance_due' => $reservation->total_amount - $paidAmount,
+                'deposit_required' => $reservation->deposit_required,
+                'deposit_remaining' => max(0, $reservation->deposit_required - $paidAmount),
+                'currency' => $branch->currency,
+                'folio_id' => $folio?->id,
+                ];
+            })
             ->all();
     }
 
@@ -193,8 +234,24 @@ new #[Layout('layouts.app'), Title('Reservations')] class extends Component
                         <p class="text-sm text-muted">
                             {{ $reservation['rooms'] ?: 'No room' }}
                             · {{ $reservation['check_in'] }} to {{ $reservation['check_out'] }}
-                            · {{ number_format($reservation['total_amount']) }} minor units
                         </p>
+                        <p class="text-sm text-muted">
+                            Total {{ $reservation['currency'] }} {{ number_format($reservation['total_amount'] / 100, 2) }}
+                            · Received {{ $reservation['currency'] }} {{ number_format($reservation['paid_amount'] / 100, 2) }}
+                            @if ($reservation['balance_due'] > 0)
+                                · Balance due {{ $reservation['currency'] }} {{ number_format($reservation['balance_due'] / 100, 2) }}
+                            @elseif ($reservation['balance_due'] < 0)
+                                · Credit {{ $reservation['currency'] }} {{ number_format(abs($reservation['balance_due']) / 100, 2) }}
+                            @else
+                                · Settled
+                            @endif
+                        </p>
+                        @if ($reservation['status'] === 'pending' && $reservation['deposit_required'] > 0)
+                            <p class="text-sm font-medium text-amber-700">
+                                Down payment required before confirmation: {{ $reservation['currency'] }} {{ number_format($reservation['deposit_required'] / 100, 2) }}
+                                · Remaining {{ $reservation['currency'] }} {{ number_format($reservation['deposit_remaining'] / 100, 2) }}
+                            </p>
+                        @endif
                     </div>
                     @can('reservations.manage')
                         <div class="flex flex-wrap gap-2">
@@ -202,7 +259,12 @@ new #[Layout('layouts.app'), Title('Reservations')] class extends Component
                                     <a class="phase1-button phase1-button-secondary" href="{{ route('reservations.edit', $reservation['id']) }}">Edit</a>
                                 @endif
                             @if ($reservation['status'] === 'pending')
-                                <button class="phase1-button phase1-button-secondary" type="button" wire:click="updateReservationStatus({{ $reservation['id'] }}, 'confirm')">Confirm</button>
+                                <button
+                                    class="phase1-button phase1-button-secondary"
+                                    type="button"
+                                    wire:click="updateReservationStatus({{ $reservation['id'] }}, 'confirm')"
+                                    @disabled($reservation['deposit_remaining'] > 0)
+                                >Confirm</button>
                                 <button class="phase1-button phase1-button-secondary" type="button" wire:click="updateReservationStatus({{ $reservation['id'] }}, 'cancel')">Cancel</button>
                                 <button class="phase1-button phase1-button-secondary" type="button" wire:click="updateReservationStatus({{ $reservation['id'] }}, 'no_show')">No-show</button>
                             @elseif ($reservation['status'] === 'confirmed')
@@ -213,6 +275,16 @@ new #[Layout('layouts.app'), Title('Reservations')] class extends Component
                                 <button class="phase1-button phase1-button-secondary" type="button" wire:click="updateReservationStatus({{ $reservation['id'] }}, 'check_out')">Check out</button>
                             @endif
                         </div>
+                    @endcan
+                    @can('billing.manage')
+                        @if ($reservation['folio_id'] === null && in_array($reservation['status'], ['pending', 'confirmed'], true))
+                            <button
+                                class="phase1-button phase1-button-secondary w-fit"
+                                type="button"
+                                wire:click="prepareReservationPayment({{ $reservation['id'] }})"
+                                wire:loading.attr="disabled"
+                            >Prepare payment</button>
+                        @endif
                     @endcan
                     @can('billing.view')
                         @if ($reservation['folio_id'] !== null)

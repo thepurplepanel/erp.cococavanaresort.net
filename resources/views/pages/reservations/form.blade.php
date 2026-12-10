@@ -536,7 +536,7 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
             <section class="flex flex-col gap-4 border-t border-border pt-5" aria-labelledby="payment-notes-title">
                 <div>
                     <h3 id="payment-notes-title" class="text-lg font-semibold text-ink">Deposit and requests</h3>
-                    <p class="text-sm text-muted">Deposit required is the amount expected, not a received payment. Confirm the reservation to open its folio, then record a down payment or full payment there.</p>
+                    <p class="text-sm text-muted">Deposit required is the amount expected, not a received payment. Save the reservation to open its folio, record a down payment or full payment there, then confirm after the required amount is received.</p>
                 </div>
                 <div class="grid gap-4 sm:grid-cols-2">
                     <div class="flex flex-col gap-2">

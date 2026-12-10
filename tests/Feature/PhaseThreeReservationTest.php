@@ -17,6 +17,7 @@ use App\Models\PromoCode;
 use App\Models\Rate;
 use App\Models\RatePlan;
 use App\Models\RateRestriction;
+use App\Models\Reservation;
 use App\Models\Room;
 use App\Models\RoomBlock;
 use App\Models\User;
@@ -420,7 +421,6 @@ class PhaseThreeReservationTest extends TestCase
                 'adults' => 1,
             ]],
         );
-        $bookingService->confirm($branch, $reservation);
         $folio = app(FolioService::class)->openForReservation($branch, $reservation);
         $paymentMethod = $branch->paymentMethods()->create([
             'name' => 'Cash desk',
@@ -436,6 +436,7 @@ class PhaseThreeReservationTest extends TestCase
             null,
             $user,
         );
+        $bookingService->confirm($branch, $reservation);
 
         $updatedReservation = $bookingService->update(
             $branch,
@@ -523,6 +524,140 @@ class PhaseThreeReservationTest extends TestCase
         $this->assertDatabaseCount('reservation_rooms', 1);
         $this->assertDatabaseCount('room_blocks', 2);
         $this->assertDatabaseCount('folio_items', 1);
+    }
+
+    public function test_down_payment_is_required_before_reservation_confirmation(): void
+    {
+        [$branch, $guest] = $this->branchWithGuest();
+        $user = $this->userWithPermissions($branch, [
+            'reservations.view',
+            'reservations.manage',
+            'billing.view',
+            'billing.manage',
+        ]);
+        $room = Room::factory()->create([
+            'branch_id' => $branch->getKey(),
+            'base_rate' => 20_000,
+        ]);
+        $ratePlan = RatePlan::factory()->create(['branch_id' => $branch->getKey()]);
+        $checkIn = now()->addDays(5)->toDateString();
+        $checkOut = now()->addDays(6)->toDateString();
+        $reservation = app(ReservationBookingService::class)->create(
+            $branch,
+            $this->reservationData($guest, $checkIn, $checkOut) + ['deposit_required' => 5_000],
+            [[
+                'room_id' => $room->getKey(),
+                'rate_plan_id' => $ratePlan->getKey(),
+                'stay_type' => 'night',
+                'adults' => 1,
+            ]],
+            $user,
+        );
+        $folio = $branch->folios()->where('reservation_id', $reservation->getKey())->firstOrFail();
+        $paymentMethod = $branch->paymentMethods()->create([
+            'name' => 'Cash desk',
+            'type' => 'cash',
+            'is_active' => true,
+        ]);
+        $paymentService = app(PaymentService::class);
+
+        setPermissionsTeamId($branch->getKey());
+        Livewire::actingAs($user)
+            ->test('pages::reservations.index')
+            ->assertSeeText('Balance due PHP 200.00')
+            ->assertSeeText('Remaining PHP 50.00')
+            ->call('updateReservationStatus', $reservation->getKey(), 'confirm')
+            ->assertHasErrors('action')
+            ->assertSeeText('PHP 50.00 more is due.');
+        $this->assertSame(ReservationStatus::Pending, $reservation->fresh()->status);
+
+        $paymentService->record($branch, $folio, $paymentMethod->getKey(), 3_000, PaymentType::Deposit, null, $user);
+
+        Livewire::actingAs($user)
+            ->test('pages::reservations.index')
+            ->assertSeeText('Balance due PHP 170.00')
+            ->assertSeeText('Remaining PHP 20.00')
+            ->call('updateReservationStatus', $reservation->getKey(), 'confirm')
+            ->assertHasErrors('action');
+
+        $paymentService->record($branch, $folio, $paymentMethod->getKey(), 1_000, PaymentType::Refund, null, $user);
+
+        Livewire::actingAs($user)
+            ->test('pages::reservations.index')
+            ->assertSeeText('Balance due PHP 180.00')
+            ->assertSeeText('Remaining PHP 30.00')
+            ->call('updateReservationStatus', $reservation->getKey(), 'confirm')
+            ->assertHasErrors('action')
+            ->assertSeeText('PHP 30.00 more is due.');
+
+        $paymentService->record($branch, $folio, $paymentMethod->getKey(), 3_000, PaymentType::Payment, null, $user);
+
+        Livewire::actingAs($user)
+            ->test('pages::reservations.index')
+            ->assertSeeText('Balance due PHP 150.00')
+            ->assertSeeText('Remaining PHP 0.00')
+            ->call('updateReservationStatus', $reservation->getKey(), 'confirm')
+            ->assertHasNoErrors();
+
+        $this->assertSame(ReservationStatus::Confirmed, $reservation->fresh()->status);
+        $this->assertDatabaseCount('payments', 3);
+        setPermissionsTeamId(null);
+    }
+
+    public function test_required_down_payment_cannot_exceed_the_reservation_total(): void
+    {
+        [$branch, $guest] = $this->branchWithGuest();
+        $room = Room::factory()->create([
+            'branch_id' => $branch->getKey(),
+            'base_rate' => 5_000,
+        ]);
+        $ratePlan = RatePlan::factory()->create(['branch_id' => $branch->getKey()]);
+        $checkIn = now()->addDays(5)->toDateString();
+
+        try {
+            app(ReservationBookingService::class)->create(
+                $branch,
+                $this->reservationData($guest, $checkIn, now()->addDays(6)->toDateString()) + ['deposit_required' => 5_001],
+                [[
+                    'room_id' => $room->getKey(),
+                    'rate_plan_id' => $ratePlan->getKey(),
+                    'stay_type' => 'night',
+                    'adults' => 1,
+                ]],
+            );
+            $this->fail('A required down payment must not exceed the quoted reservation total.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('deposit_required', $exception->errors());
+        }
+
+        $this->assertDatabaseCount('reservations', 0);
+    }
+
+    public function test_pending_reservation_without_a_folio_can_prepare_payment_from_the_index(): void
+    {
+        $branch = Branch::factory()->create();
+        $user = $this->userWithPermissions($branch, [
+            'reservations.view',
+            'billing.view',
+            'billing.manage',
+        ]);
+        $reservation = Reservation::factory()
+            ->for($branch)
+            ->create(['status' => ReservationStatus::Pending]);
+
+        setPermissionsTeamId($branch->getKey());
+        Livewire::actingAs($user)
+            ->test('pages::reservations.index')
+            ->assertSeeText('Prepare payment')
+            ->call('prepareReservationPayment', $reservation->getKey())
+            ->assertHasNoErrors()
+            ->assertSeeText('Payments / folio');
+
+        $this->assertDatabaseHas('folios', [
+            'branch_id' => $branch->getKey(),
+            'reservation_id' => $reservation->getKey(),
+        ]);
+        setPermissionsTeamId(null);
     }
 
     public function test_front_desk_routes_render_for_users_with_branch_permissions(): void
