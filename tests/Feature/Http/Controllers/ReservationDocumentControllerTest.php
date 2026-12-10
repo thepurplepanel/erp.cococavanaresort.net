@@ -26,6 +26,8 @@ class ReservationDocumentControllerTest extends TestCase
             'name' => 'Coco Cavana Resort',
             'address' => 'Hugom, San Juan, Batangas',
             'phone' => '0962 406 1415',
+            'facebook_url' => 'https://facebook.com/cococavana',
+            'instagram_url' => 'https://instagram.com/cococavana',
         ]);
         $branchLogoPath = 'branches/'.$branch->getKey().'/logos/branch.png';
         $branch->update(['logo_path' => $branchLogoPath]);
@@ -66,6 +68,10 @@ class ReservationDocumentControllerTest extends TestCase
             ->assertSeeText('PHP 50.00')
             ->assertSeeText('PHP 50.00')
             ->assertSee('src="'.asset('storage/'.$branchLogoPath).'"', false)
+            ->assertSee('href="https://facebook.com/cococavana"', false)
+            ->assertSee('href="https://instagram.com/cococavana"', false)
+            ->assertSeeText('Facebook')
+            ->assertSeeText('Instagram')
             ->assertSee('&lt;script&gt;alert(1)&lt;/script&gt;', false)
             ->assertDontSee('<script>alert(1)</script>', false);
 

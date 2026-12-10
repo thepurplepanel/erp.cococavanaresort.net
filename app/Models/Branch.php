@@ -23,6 +23,12 @@ use Spatie\Activitylog\Support\LogOptions;
     'phone',
     'email',
     'logo_path',
+    'facebook_url',
+    'instagram_url',
+    'tiktok_url',
+    'messenger_url',
+    'whatsapp_url',
+    'viber_url',
     'is_active',
 ])]
 class Branch extends Model

@@ -22,7 +22,7 @@ class BranchFactory extends Factory
             'organization_id' => Organization::factory(),
             'name' => fake()->city().' Resort',
             'code' => fake()->unique()->bothify('BR-####'),
-            'timezone' => 'UTC',
+            'timezone' => 'Asia/Manila',
             'currency' => 'PHP',
             'is_active' => true,
         ];

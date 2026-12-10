@@ -24,16 +24,19 @@ class PhaseOneUiTest extends TestCase
 
         Livewire::actingAs($user)
             ->test('pages::setup')
+            ->assertSet('timezone', 'Asia/Manila')
+            ->assertSet('currency', 'PHP')
             ->set('organizationName', 'Coco Cava')
             ->set('legalName', 'Coco Cava Resort Inc.')
             ->set('branchName', 'Main Resort')
             ->set('branchCode', 'main')
-            ->set('timezone', 'Asia/Manila')
             ->set('currency', 'php')
             ->call('createWorkspace')
             ->assertRedirect(route('dashboard'));
 
         $branch = Branch::query()->where('code', 'MAIN')->firstOrFail();
+        $this->assertSame('Asia/Manila', $branch->timezone);
+        $this->assertSame('PHP', $branch->currency);
         $this->assertDatabaseHas('organizations', ['name' => 'Coco Cava']);
         $this->assertDatabaseHas('branch_user', [
             'branch_id' => $branch->id,
@@ -72,6 +75,12 @@ class PhaseOneUiTest extends TestCase
             ->set('branchAddress', '1 Resort Way')
             ->set('branchPhone', '+63 900 000 0000')
             ->set('branchEmail', 'main@example.test')
+            ->set('branchFacebookUrl', 'https://facebook.com/cococavana')
+            ->set('branchInstagramUrl', 'https://instagram.com/cococavana')
+            ->set('branchTiktokUrl', 'https://tiktok.com/@cococavana')
+            ->set('branchMessengerUrl', 'https://m.me/cococavana')
+            ->set('branchWhatsappUrl', 'https://wa.me/639000000000')
+            ->set('branchViberUrl', 'https://invite.viber.com/cococavana')
             ->set('branchLogo', UploadedFile::fake()->image('main-logo.png', 500, 200))
             ->call('save')
             ->assertHasNoErrors();
@@ -80,8 +89,6 @@ class PhaseOneUiTest extends TestCase
             ->test('pages::branches.form')
             ->set('branchName', 'North Resort')
             ->set('branchCode', 'north')
-            ->set('timezone', 'Asia/Manila')
-            ->set('currency', 'php')
             ->set('branchAddress', '2 North Road')
             ->set('branchPhone', '+63 900 000 0001')
             ->set('branchEmail', 'north@example.test')
@@ -94,6 +101,12 @@ class PhaseOneUiTest extends TestCase
             'address' => '1 Resort Way',
             'phone' => '+63 900 000 0000',
             'email' => 'main@example.test',
+            'facebook_url' => 'https://facebook.com/cococavana',
+            'instagram_url' => 'https://instagram.com/cococavana',
+            'tiktok_url' => 'https://tiktok.com/@cococavana',
+            'messenger_url' => 'https://m.me/cococavana',
+            'whatsapp_url' => 'https://wa.me/639000000000',
+            'viber_url' => 'https://invite.viber.com/cococavana',
         ]);
         $updatedBranch = $branch->fresh();
         $this->assertNotSame($previousLogoPath, $updatedBranch->logo_path);
@@ -105,6 +118,8 @@ class PhaseOneUiTest extends TestCase
         $this->assertSame('2 North Road', $newBranch->address);
         $this->assertSame('+63 900 000 0001', $newBranch->phone);
         $this->assertSame('north@example.test', $newBranch->email);
+        $this->assertSame('Asia/Manila', $newBranch->timezone);
+        $this->assertSame('PHP', $newBranch->currency);
         Storage::disk('public')->assertExists($newBranch->logo_path);
         $this->assertDatabaseHas('branch_user', [
             'branch_id' => $newBranch->id,
@@ -114,6 +129,21 @@ class PhaseOneUiTest extends TestCase
             'name' => 'Administrator',
             'branch_id' => $newBranch->id,
         ]);
+    }
+
+    public function test_branch_social_links_reject_non_https_urls(): void
+    {
+        $branch = Branch::factory()->create(['code' => 'MAIN']);
+        $manager = User::factory()->create();
+        $this->makeBranchAdministrator($manager, $branch);
+
+        Livewire::actingAs($manager)
+            ->test('pages::branches.form', ['branch' => $branch])
+            ->set('branchFacebookUrl', 'http://facebook.com/cococavana')
+            ->call('save')
+            ->assertHasErrors(['branchFacebookUrl']);
+
+        $this->assertNull($branch->fresh()->facebook_url);
     }
 
     public function test_branch_logo_rejects_non_image_uploads(): void

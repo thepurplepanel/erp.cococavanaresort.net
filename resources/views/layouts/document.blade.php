@@ -114,6 +114,19 @@
                 letter-spacing: 0.08em;
             }
 
+            .document-social-links {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 0.35rem 0.85rem;
+                margin-top: 0.5rem;
+            }
+
+            .document-social-links a {
+                color: var(--document-navy);
+                text-decoration: underline;
+                text-underline-offset: 2px;
+            }
+
             .document-table {
                 width: 100%;
                 border-collapse: collapse;
@@ -209,6 +222,23 @@
                                 <span>{{ $branch->email }}</span>
                             @endif
                         </div>
+                        @php
+                            $branchSocialLinks = collect([
+                                'Facebook' => $branch->facebook_url,
+                                'Instagram' => $branch->instagram_url,
+                                'TikTok' => $branch->tiktok_url,
+                                'Messenger' => $branch->messenger_url,
+                                'WhatsApp' => $branch->whatsapp_url,
+                                'Viber' => $branch->viber_url,
+                            ])->filter();
+                        @endphp
+                        @if ($branchSocialLinks->isNotEmpty())
+                            <div class="document-social-links text-xs">
+                                @foreach ($branchSocialLinks as $label => $url)
+                                    <a href="{{ $url }}">{{ $label }}</a>
+                                @endforeach
+                            </div>
+                        @endif
                     </div>
                     <div class="document-logo">
                         @if ($branch->logo_path)

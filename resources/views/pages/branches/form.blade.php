@@ -33,6 +33,18 @@ new #[Layout('layouts.app')] class extends Component
 
     public string $branchEmail = '';
 
+    public string $branchFacebookUrl = '';
+
+    public string $branchInstagramUrl = '';
+
+    public string $branchTiktokUrl = '';
+
+    public string $branchMessengerUrl = '';
+
+    public string $branchWhatsappUrl = '';
+
+    public string $branchViberUrl = '';
+
     public ?TemporaryUploadedFile $branchLogo = null;
 
     public string $branchLogoUrl = '';
@@ -57,6 +69,12 @@ new #[Layout('layouts.app')] class extends Component
         $this->branchAddress = $currentBranch->address ?? '';
         $this->branchPhone = $currentBranch->phone ?? '';
         $this->branchEmail = $currentBranch->email ?? '';
+        $this->branchFacebookUrl = $currentBranch->facebook_url ?? '';
+        $this->branchInstagramUrl = $currentBranch->instagram_url ?? '';
+        $this->branchTiktokUrl = $currentBranch->tiktok_url ?? '';
+        $this->branchMessengerUrl = $currentBranch->messenger_url ?? '';
+        $this->branchWhatsappUrl = $currentBranch->whatsapp_url ?? '';
+        $this->branchViberUrl = $currentBranch->viber_url ?? '';
         $this->branchLogoUrl = $currentBranch->logo_path === null
             ? ''
             : Storage::disk('public')->url($currentBranch->logo_path);
@@ -75,6 +93,12 @@ new #[Layout('layouts.app')] class extends Component
                 'branchAddress' => ['nullable', 'string', 'max:2000'],
                 'branchPhone' => ['nullable', 'string', 'max:50'],
                 'branchEmail' => ['nullable', 'email', 'max:255'],
+                'branchFacebookUrl' => $this->socialUrlRules(),
+                'branchInstagramUrl' => $this->socialUrlRules(),
+                'branchTiktokUrl' => $this->socialUrlRules(),
+                'branchMessengerUrl' => $this->socialUrlRules(),
+                'branchWhatsappUrl' => $this->socialUrlRules(),
+                'branchViberUrl' => $this->socialUrlRules(),
                 'branchLogo' => $this->branchLogoRules(),
             ]);
             $branch = $this->currentBranch($user);
@@ -88,6 +112,12 @@ new #[Layout('layouts.app')] class extends Component
                 'address' => $validated['branchAddress'] ?: null,
                 'phone' => $validated['branchPhone'] ?: null,
                 'email' => $validated['branchEmail'] ?: null,
+                'facebook_url' => $validated['branchFacebookUrl'] ?: null,
+                'instagram_url' => $validated['branchInstagramUrl'] ?: null,
+                'tiktok_url' => $validated['branchTiktokUrl'] ?: null,
+                'messenger_url' => $validated['branchMessengerUrl'] ?: null,
+                'whatsapp_url' => $validated['branchWhatsappUrl'] ?: null,
+                'viber_url' => $validated['branchViberUrl'] ?: null,
                 'logo_path' => $logoPath ?? $branch->logo_path,
             ]);
 
@@ -110,6 +140,12 @@ new #[Layout('layouts.app')] class extends Component
             'branchAddress' => ['nullable', 'string', 'max:2000'],
             'branchPhone' => ['nullable', 'string', 'max:50'],
             'branchEmail' => ['nullable', 'email', 'max:255'],
+            'branchFacebookUrl' => $this->socialUrlRules(),
+            'branchInstagramUrl' => $this->socialUrlRules(),
+            'branchTiktokUrl' => $this->socialUrlRules(),
+            'branchMessengerUrl' => $this->socialUrlRules(),
+            'branchWhatsappUrl' => $this->socialUrlRules(),
+            'branchViberUrl' => $this->socialUrlRules(),
             'branchLogo' => $this->branchLogoRules(),
         ]);
         $currentBranch = $this->currentBranch($user);
@@ -124,6 +160,12 @@ new #[Layout('layouts.app')] class extends Component
                 'address' => $validated['branchAddress'] ?: null,
                 'phone' => $validated['branchPhone'] ?: null,
                 'email' => $validated['branchEmail'] ?: null,
+                'facebook_url' => $validated['branchFacebookUrl'] ?: null,
+                'instagram_url' => $validated['branchInstagramUrl'] ?: null,
+                'tiktok_url' => $validated['branchTiktokUrl'] ?: null,
+                'messenger_url' => $validated['branchMessengerUrl'] ?: null,
+                'whatsapp_url' => $validated['branchWhatsappUrl'] ?: null,
+                'viber_url' => $validated['branchViberUrl'] ?: null,
                 'is_active' => true,
             ]);
             $branch->users()->attach($user);
@@ -188,6 +230,14 @@ new #[Layout('layouts.app')] class extends Component
             'max:2048',
             'dimensions:min_width=120,min_height=60,max_width=2400,max_height=1600',
         ];
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function socialUrlRules(): array
+    {
+        return ['nullable', 'url:https', 'max:2048'];
     }
 
     private function storeBranchLogo(Branch $branch): ?string
@@ -257,6 +307,44 @@ new #[Layout('layouts.app')] class extends Component
                     <label class="phase1-label" for="branch-email">Branch email</label>
                     <input id="branch-email" class="phase1-input" type="email" wire:model="branchEmail" autocomplete="email">
                     @error('branchEmail') <p class="phase1-error">{{ $message }}</p> @enderror
+                </div>
+                <div class="flex flex-col gap-3 md:col-span-2">
+                    <div class="flex flex-col gap-1">
+                        <h3 class="phase1-label">Social media and messaging</h3>
+                        <p class="text-sm text-muted">Add full HTTPS links. Empty fields will not appear on printed documents.</p>
+                    </div>
+                    <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        <div class="flex flex-col gap-2">
+                            <label class="phase1-label" for="branch-facebook-url">Facebook</label>
+                            <input id="branch-facebook-url" class="phase1-input" type="url" wire:model="branchFacebookUrl" placeholder="https://facebook.com/your-resort">
+                            @error('branchFacebookUrl') <p class="phase1-error">{{ $message }}</p> @enderror
+                        </div>
+                        <div class="flex flex-col gap-2">
+                            <label class="phase1-label" for="branch-instagram-url">Instagram</label>
+                            <input id="branch-instagram-url" class="phase1-input" type="url" wire:model="branchInstagramUrl" placeholder="https://instagram.com/your-resort">
+                            @error('branchInstagramUrl') <p class="phase1-error">{{ $message }}</p> @enderror
+                        </div>
+                        <div class="flex flex-col gap-2">
+                            <label class="phase1-label" for="branch-tiktok-url">TikTok</label>
+                            <input id="branch-tiktok-url" class="phase1-input" type="url" wire:model="branchTiktokUrl" placeholder="https://tiktok.com/@your-resort">
+                            @error('branchTiktokUrl') <p class="phase1-error">{{ $message }}</p> @enderror
+                        </div>
+                        <div class="flex flex-col gap-2">
+                            <label class="phase1-label" for="branch-messenger-url">Messenger</label>
+                            <input id="branch-messenger-url" class="phase1-input" type="url" wire:model="branchMessengerUrl" placeholder="https://m.me/your-resort">
+                            @error('branchMessengerUrl') <p class="phase1-error">{{ $message }}</p> @enderror
+                        </div>
+                        <div class="flex flex-col gap-2">
+                            <label class="phase1-label" for="branch-whatsapp-url">WhatsApp</label>
+                            <input id="branch-whatsapp-url" class="phase1-input" type="url" wire:model="branchWhatsappUrl" placeholder="https://wa.me/639XXXXXXXXX">
+                            @error('branchWhatsappUrl') <p class="phase1-error">{{ $message }}</p> @enderror
+                        </div>
+                        <div class="flex flex-col gap-2">
+                            <label class="phase1-label" for="branch-viber-url">Viber</label>
+                            <input id="branch-viber-url" class="phase1-input" type="url" wire:model="branchViberUrl" placeholder="https://invite.viber.com/...">
+                            @error('branchViberUrl') <p class="phase1-error">{{ $message }}</p> @enderror
+                        </div>
+                    </div>
                 </div>
                 <div class="flex flex-col gap-3 md:col-span-2">
                     <div class="flex flex-col gap-1">
