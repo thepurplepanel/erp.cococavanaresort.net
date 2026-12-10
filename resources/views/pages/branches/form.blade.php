@@ -3,14 +3,20 @@
 use App\Models\Branch;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use Livewire\WithFileUploads;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 
 new #[Layout('layouts.app')] class extends Component
 {
+    use WithFileUploads;
+
     public ?int $branchId = null;
 
     public string $branchName = '';
@@ -26,6 +32,10 @@ new #[Layout('layouts.app')] class extends Component
     public string $branchPhone = '';
 
     public string $branchEmail = '';
+
+    public ?TemporaryUploadedFile $branchLogo = null;
+
+    public string $branchLogoUrl = '';
 
     public function mount(?Branch $branch = null): void
     {
@@ -47,6 +57,9 @@ new #[Layout('layouts.app')] class extends Component
         $this->branchAddress = $currentBranch->address ?? '';
         $this->branchPhone = $currentBranch->phone ?? '';
         $this->branchEmail = $currentBranch->email ?? '';
+        $this->branchLogoUrl = $currentBranch->logo_path === null
+            ? ''
+            : Storage::disk('public')->url($currentBranch->logo_path);
     }
 
     public function save(): void
@@ -62,8 +75,12 @@ new #[Layout('layouts.app')] class extends Component
                 'branchAddress' => ['nullable', 'string', 'max:2000'],
                 'branchPhone' => ['nullable', 'string', 'max:50'],
                 'branchEmail' => ['nullable', 'email', 'max:255'],
+                'branchLogo' => $this->branchLogoRules(),
             ]);
             $branch = $this->currentBranch($user);
+            $previousLogoPath = $branch->logo_path;
+            $logoPath = $this->storeBranchLogo($branch);
+
             $branch->update([
                 'name' => $validated['branchName'],
                 'timezone' => $validated['timezone'],
@@ -71,7 +88,12 @@ new #[Layout('layouts.app')] class extends Component
                 'address' => $validated['branchAddress'] ?: null,
                 'phone' => $validated['branchPhone'] ?: null,
                 'email' => $validated['branchEmail'] ?: null,
+                'logo_path' => $logoPath ?? $branch->logo_path,
             ]);
+
+            if ($logoPath !== null && $previousLogoPath !== null && ! Storage::disk('public')->delete($previousLogoPath)) {
+                report(new \RuntimeException('Unable to remove the previous branch logo.'));
+            }
 
             session()->flash('status', 'Current branch details saved.');
             $this->redirect(route('branches'));
@@ -88,6 +110,7 @@ new #[Layout('layouts.app')] class extends Component
             'branchAddress' => ['nullable', 'string', 'max:2000'],
             'branchPhone' => ['nullable', 'string', 'max:50'],
             'branchEmail' => ['nullable', 'email', 'max:255'],
+            'branchLogo' => $this->branchLogoRules(),
         ]);
         $currentBranch = $this->currentBranch($user);
         $permissionIds = $user->getAllPermissions()->pluck('id')->all();
@@ -122,6 +145,12 @@ new #[Layout('layouts.app')] class extends Component
             } finally {
                 $permissionRegistrar->setPermissionsTeamId($previousBranchId);
             }
+
+            $logoPath = $this->storeBranchLogo($branch);
+
+            if ($logoPath !== null) {
+                $branch->update(['logo_path' => $logoPath]);
+            }
         });
 
         session()->flash('status', 'Branch created and administrator access assigned.');
@@ -144,6 +173,38 @@ new #[Layout('layouts.app')] class extends Component
         abort_unless($branch instanceof Branch, 403);
 
         return $branch;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function branchLogoRules(): array
+    {
+        return [
+            'nullable',
+            'image',
+            'mimes:jpg,jpeg,png,webp',
+            'extensions:jpg,jpeg,png,webp',
+            'max:2048',
+            'dimensions:min_width=120,min_height=60,max_width=2400,max_height=1600',
+        ];
+    }
+
+    private function storeBranchLogo(Branch $branch): ?string
+    {
+        if ($this->branchLogo === null) {
+            return null;
+        }
+
+        $path = $this->branchLogo->storePublicly('branches/'.$branch->getKey().'/logos', 'public');
+
+        if (! is_string($path) || $path === '') {
+            throw ValidationException::withMessages([
+                'branchLogo' => 'The logo could not be saved. Please try again.',
+            ]);
+        }
+
+        return $path;
     }
 };
 ?>
@@ -196,6 +257,22 @@ new #[Layout('layouts.app')] class extends Component
                     <label class="phase1-label" for="branch-email">Branch email</label>
                     <input id="branch-email" class="phase1-input" type="email" wire:model="branchEmail" autocomplete="email">
                     @error('branchEmail') <p class="phase1-error">{{ $message }}</p> @enderror
+                </div>
+                <div class="flex flex-col gap-3 md:col-span-2">
+                    <div class="flex flex-col gap-1">
+                        <label class="phase1-label" for="branch-logo">Branch logo</label>
+                        <p class="text-sm text-muted">PNG, JPG, or WebP; up to 2 MB. Use an image at least 120 × 60 pixels.</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-4">
+                        @if ($branchLogo && str_starts_with((string) $branchLogo->getMimeType(), 'image/'))
+                            <img class="h-20 max-w-48 rounded-lg border border-border bg-white object-contain p-2" src="{{ $branchLogo->temporaryUrl() }}" alt="New branch logo preview">
+                        @elseif ($branchLogoUrl !== '')
+                            <img class="h-20 max-w-48 rounded-lg border border-border bg-white object-contain p-2" src="{{ $branchLogoUrl }}" alt="{{ $branchName }} logo">
+                        @endif
+                        <input id="branch-logo" class="phase1-input max-w-md" type="file" accept="image/png,image/jpeg,image/webp" wire:model="branchLogo">
+                    </div>
+                    <p wire:loading wire:target="branchLogo" class="text-sm text-muted">Uploading logo...</p>
+                    @error('branchLogo') <p class="phase1-error">{{ $message }}</p> @enderror
                 </div>
             </div>
             <div class="flex flex-wrap gap-2">

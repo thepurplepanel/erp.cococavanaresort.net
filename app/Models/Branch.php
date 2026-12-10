@@ -22,6 +22,7 @@ use Spatie\Activitylog\Support\LogOptions;
     'address',
     'phone',
     'email',
+    'logo_path',
     'is_active',
 ])]
 class Branch extends Model

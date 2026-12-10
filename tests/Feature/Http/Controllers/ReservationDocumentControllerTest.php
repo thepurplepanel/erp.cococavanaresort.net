@@ -27,6 +27,8 @@ class ReservationDocumentControllerTest extends TestCase
             'address' => 'Hugom, San Juan, Batangas',
             'phone' => '0962 406 1415',
         ]);
+        $branchLogoPath = 'branches/'.$branch->getKey().'/logos/branch.png';
+        $branch->update(['logo_path' => $branchLogoPath]);
         $guest = Guest::factory()->create([
             'organization_id' => $branch->organization_id,
             'first_name' => '<script>alert(1)</script>',
@@ -63,6 +65,7 @@ class ReservationDocumentControllerTest extends TestCase
             ->assertSeeText('G-01')
             ->assertSeeText('PHP 50.00')
             ->assertSeeText('PHP 50.00')
+            ->assertSee('src="'.asset('storage/'.$branchLogoPath).'"', false)
             ->assertSee('&lt;script&gt;alert(1)&lt;/script&gt;', false)
             ->assertDontSee('<script>alert(1)</script>', false);
 

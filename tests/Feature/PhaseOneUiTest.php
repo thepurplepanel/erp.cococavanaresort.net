@@ -7,6 +7,8 @@ use App\Models\Organization;
 use App\Models\User;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -49,8 +51,13 @@ class PhaseOneUiTest extends TestCase
 
     public function test_branch_manager_can_create_a_branch_with_scoped_administrator_access(): void
     {
+        Storage::fake('public');
+
         $organization = Organization::factory()->create();
         $branch = Branch::factory()->for($organization)->create(['code' => 'MAIN']);
+        $previousLogoPath = 'branches/'.$branch->getKey().'/logos/previous.png';
+        Storage::disk('public')->put($previousLogoPath, 'previous logo');
+        $branch->update(['logo_path' => $previousLogoPath]);
         $user = User::factory()->create();
         $this->makeBranchAdministrator($user, $branch);
 
@@ -61,9 +68,11 @@ class PhaseOneUiTest extends TestCase
 
         Livewire::actingAs($user)
             ->test('pages::branches.form', ['branch' => $branch])
+            ->assertSee(Storage::disk('public')->url($previousLogoPath), false)
             ->set('branchAddress', '1 Resort Way')
             ->set('branchPhone', '+63 900 000 0000')
             ->set('branchEmail', 'main@example.test')
+            ->set('branchLogo', UploadedFile::fake()->image('main-logo.png', 500, 200))
             ->call('save')
             ->assertHasNoErrors();
 
@@ -76,6 +85,7 @@ class PhaseOneUiTest extends TestCase
             ->set('branchAddress', '2 North Road')
             ->set('branchPhone', '+63 900 000 0001')
             ->set('branchEmail', 'north@example.test')
+            ->set('branchLogo', UploadedFile::fake()->image('north-logo.png', 600, 240))
             ->call('save')
             ->assertHasNoErrors();
 
@@ -85,11 +95,17 @@ class PhaseOneUiTest extends TestCase
             'phone' => '+63 900 000 0000',
             'email' => 'main@example.test',
         ]);
+        $updatedBranch = $branch->fresh();
+        $this->assertNotSame($previousLogoPath, $updatedBranch->logo_path);
+        Storage::disk('public')->assertExists($updatedBranch->logo_path);
+        Storage::disk('public')->assertMissing($previousLogoPath);
+
         $newBranch = Branch::query()->where('code', 'NORTH')->firstOrFail();
         $this->assertSame($organization->id, $newBranch->organization_id);
         $this->assertSame('2 North Road', $newBranch->address);
         $this->assertSame('+63 900 000 0001', $newBranch->phone);
         $this->assertSame('north@example.test', $newBranch->email);
+        Storage::disk('public')->assertExists($newBranch->logo_path);
         $this->assertDatabaseHas('branch_user', [
             'branch_id' => $newBranch->id,
             'user_id' => $user->id,
@@ -98,6 +114,57 @@ class PhaseOneUiTest extends TestCase
             'name' => 'Administrator',
             'branch_id' => $newBranch->id,
         ]);
+    }
+
+    public function test_branch_logo_rejects_non_image_uploads(): void
+    {
+        Storage::fake('public');
+
+        $branch = Branch::factory()->create(['code' => 'MAIN']);
+        $manager = User::factory()->create();
+        $this->makeBranchAdministrator($manager, $branch);
+
+        Livewire::actingAs($manager)
+            ->test('pages::branches.form', ['branch' => $branch])
+            ->set('branchLogo', UploadedFile::fake()->create('logo.txt', 20, 'text/plain'))
+            ->call('save')
+            ->assertHasErrors(['branchLogo']);
+
+        $this->assertNull($branch->fresh()->logo_path);
+    }
+
+    public function test_branch_logo_requires_minimum_image_dimensions(): void
+    {
+        Storage::fake('public');
+
+        $branch = Branch::factory()->create(['code' => 'MAIN']);
+        $manager = User::factory()->create();
+        $this->makeBranchAdministrator($manager, $branch);
+
+        Livewire::actingAs($manager)
+            ->test('pages::branches.form', ['branch' => $branch])
+            ->set('branchLogo', UploadedFile::fake()->image('small-logo.png', 80, 40))
+            ->call('save')
+            ->assertHasErrors(['branchLogo']);
+
+        $this->assertNull($branch->fresh()->logo_path);
+    }
+
+    public function test_branch_logo_rejects_files_over_the_size_limit(): void
+    {
+        Storage::fake('public');
+
+        $branch = Branch::factory()->create(['code' => 'MAIN']);
+        $manager = User::factory()->create();
+        $this->makeBranchAdministrator($manager, $branch);
+
+        Livewire::actingAs($manager)
+            ->test('pages::branches.form', ['branch' => $branch])
+            ->set('branchLogo', UploadedFile::fake()->image('large-logo.png', 500, 200)->size(2049))
+            ->call('save')
+            ->assertHasErrors(['branchLogo']);
+
+        $this->assertNull($branch->fresh()->logo_path);
     }
 
     public function test_team_manager_can_assign_an_existing_user_to_the_active_branch(): void

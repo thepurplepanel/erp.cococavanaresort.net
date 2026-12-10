@@ -13,12 +13,18 @@
 
             body {
                 margin: 0;
-                background: #f3f4f2;
-                color: #1f2937;
+                background: #edf0f3;
+                color: #283548;
                 font-family: Arial, sans-serif;
             }
 
             .document-sheet {
+                --document-ink: #243248;
+                --document-muted: #657184;
+                --document-navy: #203552;
+                --document-gold: #a8844b;
+                --document-border: #d9dfe7;
+
                 width: min(100% - 2rem, 8.5in);
                 min-height: 10in;
                 margin: 2rem auto;
@@ -27,12 +33,85 @@
             }
 
             .document-brand-bar {
-                height: 0.55rem;
-                background: linear-gradient(90deg, #176b4d 0 76%, #d8a535 76% 100%);
+                height: 0.28rem;
+                background: linear-gradient(90deg, #203552 0 92%, #a8844b 92% 100%);
             }
 
             .document-page-content {
                 padding: 2rem 2.25rem 1.5rem;
+            }
+
+            .document-sheet .text-ink {
+                color: var(--document-ink) !important;
+            }
+
+            .document-sheet .text-muted {
+                color: var(--document-muted) !important;
+            }
+
+            .document-sheet .text-brand {
+                color: var(--document-gold) !important;
+            }
+
+            .document-sheet .bg-brand-soft {
+                background: #f3efe7 !important;
+            }
+
+            .document-sheet .border-border {
+                border-color: var(--document-border) !important;
+            }
+
+            .document-sheet h1,
+            .document-sheet h2,
+            .document-wordmark {
+                color: var(--document-navy);
+                font-family: Georgia, "Times New Roman", serif;
+                font-weight: 600;
+            }
+
+            .document-sheet h1 {
+                letter-spacing: -0.02em;
+            }
+
+            .document-wordmark {
+                font-size: 1.2rem;
+                line-height: 1.25;
+            }
+
+            .document-identity {
+                display: flex;
+                align-items: center;
+                gap: 1rem;
+            }
+
+            .document-logo {
+                display: flex;
+                width: 1.65in;
+                height: 0.78in;
+                flex: 0 0 auto;
+                align-items: center;
+                justify-content: center;
+            }
+
+            .document-logo img {
+                display: block;
+                max-width: 100%;
+                max-height: 100%;
+                object-fit: contain;
+            }
+
+            .document-logo-placeholder {
+                display: flex;
+                width: 0.7in;
+                height: 0.7in;
+                align-items: center;
+                justify-content: center;
+                border: 1px solid var(--document-gold);
+                color: var(--document-navy);
+                font-family: Georgia, "Times New Roman", serif;
+                font-size: 1.15rem;
+                font-weight: 700;
+                letter-spacing: 0.08em;
             }
 
             .document-table {
@@ -41,8 +120,8 @@
             }
 
             .document-table th {
-                background: #f3f6f2;
-                color: #456154;
+                background: #edf1f5;
+                color: #3e4c61;
                 font-size: 0.7rem;
                 font-weight: 700;
                 letter-spacing: 0.08em;
@@ -51,14 +130,32 @@
                 text-transform: uppercase;
             }
 
+            .document-table tbody tr:nth-child(even) td {
+                background: #fafbfd;
+            }
+
             .document-table td {
-                border-bottom: 1px solid #e5e9e5;
+                border-bottom: 1px solid #e3e7ed;
                 padding: 0.7rem 0.55rem;
                 vertical-align: top;
             }
 
             .document-total {
-                background: #f7f5eb;
+                border-inline-start: 3px solid #a8844b;
+                background: #f5f2eb;
+            }
+
+            .document-toolbar .phase1-button-primary {
+                background: #203552;
+            }
+
+            .document-toolbar .phase1-button-primary:hover {
+                background: #304968;
+            }
+
+            .document-toolbar .phase1-button-secondary {
+                border-color: #cbd3dd;
+                background: #fff;
             }
 
             @media print {
@@ -100,7 +197,7 @@
             <div class="document-page-content">
                 <header class="mb-8 flex items-start justify-between gap-6 border-b border-border pb-5">
                     <div class="flex flex-col gap-1">
-                        <p class="text-xl font-bold tracking-tight text-brand">{{ $branch->name }}</p>
+                        <p class="document-wordmark">{{ $branch->name }}</p>
                         @if ($branch->address)
                             <p class="text-sm text-muted">{{ $branch->address }}</p>
                         @endif
@@ -113,7 +210,13 @@
                             @endif
                         </div>
                     </div>
-                    <p class="text-right text-xs font-semibold tracking-[0.16em] text-muted">COCO CAVANA RESORT</p>
+                    <div class="document-logo">
+                        @if ($branch->logo_path)
+                            <img src="{{ asset('storage/'.$branch->logo_path) }}" alt="{{ $branch->name }} logo">
+                        @else
+                            <span class="document-logo-placeholder">{{ strtoupper(substr($branch->code, 0, 3)) }}</span>
+                        @endif
+                    </div>
                 </header>
 
                 @yield('document')
