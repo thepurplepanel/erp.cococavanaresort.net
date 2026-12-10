@@ -38,7 +38,7 @@ class AccountSettingsTest extends TestCase
         ]);
 
         Livewire::actingAs($user)
-            ->test('pages::account')
+            ->test('pages::account.form')
             ->set('name', 'Updated Staff')
             ->set('email', 'updated@example.test')
             ->call('saveProfile')
@@ -54,7 +54,7 @@ class AccountSettingsTest extends TestCase
         $user = User::factory()->create(['password' => 'current-password-123']);
 
         Livewire::actingAs($user)
-            ->test('pages::account')
+            ->test('pages::account.form')
             ->set('currentPassword', 'current-password-123')
             ->set('newPassword', 'new-password-123')
             ->set('newPassword_confirmation', 'new-password-123')
@@ -72,7 +72,7 @@ class AccountSettingsTest extends TestCase
         $user = User::factory()->create(['password' => 'current-password-123']);
 
         Livewire::actingAs($user)
-            ->test('pages::account')
+            ->test('pages::account.form')
             ->set('currentPassword', 'wrong-password-123')
             ->set('newPassword', 'new-password-123')
             ->set('newPassword_confirmation', 'new-password-123')

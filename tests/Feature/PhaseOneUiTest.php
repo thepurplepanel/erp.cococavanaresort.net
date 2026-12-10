@@ -54,13 +54,21 @@ class PhaseOneUiTest extends TestCase
         $user = User::factory()->create();
         $this->makeBranchAdministrator($user, $branch);
 
+        $this->actingAs($user)->get(route('branches'))->assertOk();
+        $this->get(route('branches.create'))->assertOk();
+        $this->get(route('branches.edit', $branch))->assertOk();
+        $this->get(route('branches.organization.edit'))->assertOk();
+
         Livewire::actingAs($user)
-            ->test('pages::branches')
-            ->set('currentAddress', '1 Resort Way')
-            ->set('currentPhone', '+63 900 000 0000')
-            ->set('currentEmail', 'main@example.test')
-            ->call('saveCurrentBranch')
-            ->assertHasNoErrors()
+            ->test('pages::branches.form', ['branch' => $branch])
+            ->set('branchAddress', '1 Resort Way')
+            ->set('branchPhone', '+63 900 000 0000')
+            ->set('branchEmail', 'main@example.test')
+            ->call('save')
+            ->assertHasNoErrors();
+
+        Livewire::actingAs($user)
+            ->test('pages::branches.form')
             ->set('branchName', 'North Resort')
             ->set('branchCode', 'north')
             ->set('timezone', 'Asia/Manila')
@@ -68,7 +76,7 @@ class PhaseOneUiTest extends TestCase
             ->set('branchAddress', '2 North Road')
             ->set('branchPhone', '+63 900 000 0001')
             ->set('branchEmail', 'north@example.test')
-            ->call('createBranch')
+            ->call('save')
             ->assertHasNoErrors();
 
         $this->assertDatabaseHas('branches', [
@@ -102,8 +110,8 @@ class PhaseOneUiTest extends TestCase
         setPermissionsTeamId(null);
 
         Livewire::actingAs($manager)
-            ->test('pages::team')
-            ->set('email', $member->email)
+            ->test('pages::team.form')
+            ->set('existingEmail', $member->email)
             ->set('roleId', (string) $role->id)
             ->call('addMember')
             ->assertHasNoErrors();
@@ -121,6 +129,50 @@ class PhaseOneUiTest extends TestCase
         ]);
     }
 
+    public function test_team_form_lists_only_roles_from_the_active_branch(): void
+    {
+        $branch = Branch::factory()->create(['code' => 'MAIN']);
+        $manager = User::factory()->create();
+        $this->makeBranchAdministrator($manager, $branch);
+        $otherBranch = Branch::factory()->create(['code' => 'NORTH']);
+
+        Role::create([
+            'name' => 'North Branch Clerk',
+            'guard_name' => 'web',
+            'branch_id' => $otherBranch->id,
+        ]);
+        setPermissionsTeamId(null);
+
+        Livewire::actingAs($manager)
+            ->test('pages::team.form')
+            ->assertSee('Administrator')
+            ->assertDontSee('North Branch Clerk');
+    }
+
+    public function test_organization_manager_can_update_the_shared_organization_profile(): void
+    {
+        $organization = Organization::factory()->create();
+        $branch = Branch::factory()->for($organization)->create(['code' => 'MAIN']);
+        $manager = User::factory()->create();
+        $this->makeBranchAdministrator($manager, $branch);
+
+        Livewire::actingAs($manager)
+            ->test('pages::branches.organization.form')
+            ->set('organizationName', 'Coco Cava Retreats')
+            ->set('legalName', 'Coco Cava Hospitality Inc.')
+            ->set('taxId', 'TAX-2026')
+            ->call('save')
+            ->assertHasNoErrors()
+            ->assertRedirect(route('branches'));
+
+        $this->assertDatabaseHas('organizations', [
+            'id' => $organization->id,
+            'name' => 'Coco Cava Retreats',
+            'legal_name' => 'Coco Cava Hospitality Inc.',
+            'tax_id' => 'TAX-2026',
+        ]);
+    }
+
     public function test_team_manager_can_create_a_branch_account_with_a_role(): void
     {
         $branch = Branch::factory()->create(['code' => 'MAIN']);
@@ -130,12 +182,12 @@ class PhaseOneUiTest extends TestCase
         setPermissionsTeamId(null);
 
         Livewire::actingAs($manager)
-            ->test('pages::team')
+            ->test('pages::team.form')
             ->set('newName', 'New Staff Member')
             ->set('newEmail', 'new-staff@example.test')
             ->set('newRoleId', (string) $role->id)
-            ->set('password', 'a-long-temporary-password')
-            ->set('password_confirmation', 'a-long-temporary-password')
+            ->set('password', 'a-very-long-temporary-password')
+            ->set('password_confirmation', 'a-very-long-temporary-password')
             ->call('createMember')
             ->assertHasNoErrors()
             ->assertSet('password', '')
@@ -144,7 +196,7 @@ class PhaseOneUiTest extends TestCase
         $this->assertNull(getPermissionsTeamId());
         $member = User::query()->where('email', 'new-staff@example.test')->firstOrFail();
         $this->assertSame($branch->id, $member->current_branch_id);
-        $this->assertNotSame('a-long-temporary-password', $member->password);
+        $this->assertNotSame('a-very-long-temporary-password', $member->password);
         $this->assertDatabaseHas('branch_user', [
             'branch_id' => $branch->id,
             'user_id' => $member->id,
@@ -165,9 +217,9 @@ class PhaseOneUiTest extends TestCase
         $permission = Permission::query()->where('name', 'settings.view')->firstOrFail();
 
         Livewire::actingAs($manager)
-            ->test('pages::roles')
-            ->set('newRoleName', 'Operations Viewer')
-            ->set('newRolePermissions', [(string) $permission->id])
+            ->test('pages::roles.form')
+            ->set('roleName', 'Operations Viewer')
+            ->set('selectedPermissionIds', [(string) $permission->id])
             ->call('createRole')
             ->assertHasNoErrors();
 
@@ -197,11 +249,15 @@ class PhaseOneUiTest extends TestCase
         ]);
 
         Livewire::actingAs($manager)
-            ->test('pages::settings')
+            ->test('pages::settings.index')
             ->assertSee('check_in')
             ->assertDontSee('private_check_in')
-            ->set("settingValues.{$setting->id}", '{"time":"15:30"}')
-            ->call('saveSetting', $setting->id)
+            ->assertSee('Edit value');
+
+        Livewire::actingAs($manager)
+            ->test('pages::settings.form', ['setting' => $setting])
+            ->set('value', '{"time":"15:30"}')
+            ->call('save')
             ->assertHasNoErrors();
 
         $this->assertSame(['time' => '15:30'], $setting->fresh()->value);

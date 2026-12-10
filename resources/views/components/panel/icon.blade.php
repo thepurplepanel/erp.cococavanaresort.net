@@ -26,6 +26,15 @@
             <path d="M12 3v18M3 12h18"/>
             <rect x="4" y="4" width="16" height="16" rx="3"/>
             @break
+        @case('rooms')
+            <path d="M3 20v-9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9"/>
+            <path d="M3 16h18M7 9V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v3"/>
+            <path d="M3 20v1M21 20v1"/>
+            @break
+        @case('rates')
+            <path d="M3 3v18h18"/>
+            <path d="m7 14 4-4 3 3 6-7"/>
+            @break
         @case('team')
             <path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
             <circle cx="10" cy="7" r="4"/>

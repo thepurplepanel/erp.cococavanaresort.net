@@ -492,7 +492,6 @@ new #[Layout('layouts.guest')] class extends Component
                 <span id="st">Sign in</span>
             </button>
             <p class="help">Need access? Ask your branch manager to add you.</p>
-            <p class="demo">Demo account: <code>demo@resort.test</code> / <code>password</code>. Anything else shows the error state.</p>
         </form>
     </section>
     

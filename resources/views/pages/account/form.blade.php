@@ -69,7 +69,7 @@ new #[Layout('layouts.app')] class extends Component
 <div class="mx-auto flex w-full max-w-4xl flex-col gap-6">
     <section class="flex flex-col gap-2">
         <p class="text-xs font-semibold tracking-[0.16em] text-brand">PERSONAL ACCOUNT</p>
-        <h2 class="text-2xl font-semibold tracking-tight text-ink">Account settings</h2>
+        <h2 class="text-2xl font-semibold tracking-tight text-ink">Edit account</h2>
         <p class="text-sm leading-6 text-muted">Update your sign-in details and keep your password secure.</p>
     </section>
 
@@ -97,10 +97,13 @@ new #[Layout('layouts.app')] class extends Component
                 </div>
             </div>
 
-            <button class="phase1-button phase1-button-primary w-fit" type="submit" wire:loading.attr="disabled" wire:target="saveProfile">
-                <span wire:loading.remove wire:target="saveProfile">Save profile</span>
-                <span wire:loading wire:target="saveProfile">Saving…</span>
-            </button>
+            <div class="flex flex-wrap gap-2">
+                <button class="phase1-button phase1-button-primary" type="submit" wire:loading.attr="disabled" wire:target="saveProfile">
+                    <span wire:loading.remove wire:target="saveProfile">Save profile</span>
+                    <span wire:loading wire:target="saveProfile">Saving…</span>
+                </button>
+                <a class="phase1-button phase1-button-secondary" href="{{ route('account') }}">Cancel</a>
+            </div>
         </form>
     </section>
 

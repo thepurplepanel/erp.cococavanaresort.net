@@ -80,26 +80,101 @@
             </div>
         </div>
 
+        @canany(['rooms.view', 'rates.view'])
+            <div role="group" aria-labelledby="sidebar-operations-heading">
+                <h2 id="sidebar-operations-heading" class="m-0 px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--side-muted)]">Operations</h2>
+                <div class="space-y-1">
+                    @can('rooms.view')
+                        <details class="group" @if (request()->routeIs('rooms*')) open @endif>
+                            <summary
+                                @class([
+                                    'flex w-full cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-[var(--side-ink)] transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand [&::-webkit-details-marker]:hidden',
+                                    'bg-white/10 text-white' => request()->routeIs('rooms*'),
+                                ])
+                            >
+                                <span class="flex min-w-0 items-center gap-3">
+                                    <x-panel.icon name="rooms" class="size-5 shrink-0" />
+                                    <span>Rooms</span>
+                                </span>
+                                <x-panel.icon name="chevron-down" class="size-4 shrink-0 transition-transform group-open:rotate-180" stroke-width="1.8" />
+                            </summary>
+                            <div class="ml-4 mt-1 flex flex-col gap-1 border-l border-white/10 pl-2">
+                                <a href="{{ route('rooms') }}" @class(['active' => request()->routeIs('rooms', 'rooms.create', 'rooms.edit')]) @if (request()->routeIs('rooms', 'rooms.create', 'rooms.edit')) aria-current="page" @endif>
+                                    <span>Inventory</span>
+                                </a>
+                                <a href="{{ route('rooms.categories') }}" @class(['active' => request()->routeIs('rooms.categories*')]) @if (request()->routeIs('rooms.categories*')) aria-current="page" @endif>
+                                    <span>Categories</span>
+                                </a>
+                                <a href="{{ route('rooms.amenities') }}" @class(['active' => request()->routeIs('rooms.amenities*')]) @if (request()->routeIs('rooms.amenities*')) aria-current="page" @endif>
+                                    <span>Amenities</span>
+                                </a>
+                            </div>
+                        </details>
+                    @endcan
+
+                    @can('rates.view')
+                        <details class="group" @if (request()->routeIs('rates*')) open @endif>
+                            <summary
+                                @class([
+                                    'flex w-full cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-[var(--side-ink)] transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand [&::-webkit-details-marker]:hidden',
+                                    'bg-white/10 text-white' => request()->routeIs('rates*'),
+                                ])
+                            >
+                                <span class="flex min-w-0 items-center gap-3">
+                                    <x-panel.icon name="rates" class="size-5 shrink-0" />
+                                    <span>Rates</span>
+                                </span>
+                                <x-panel.icon name="chevron-down" class="size-4 shrink-0 transition-transform group-open:rotate-180" stroke-width="1.8" />
+                            </summary>
+                            <div class="ml-4 mt-1 flex flex-col gap-1 border-l border-white/10 pl-2">
+                                <a href="{{ route('rates') }}" @class(['active' => request()->routeIs('rates')]) @if (request()->routeIs('rates')) aria-current="page" @endif>
+                                    <span>Overview</span>
+                                </a>
+                                <a href="{{ route('rates.seasonal-rates') }}" @class(['active' => request()->routeIs('rates.seasonal-rates*')]) @if (request()->routeIs('rates.seasonal-rates*')) aria-current="page" @endif>
+                                    <span>Seasonal rates</span>
+                                </a>
+                                <a href="{{ route('rates.rate-plans') }}" @class(['active' => request()->routeIs('rates.rate-plans*')]) @if (request()->routeIs('rates.rate-plans*')) aria-current="page" @endif>
+                                    <span>Rate plans</span>
+                                </a>
+                                <a href="{{ route('rates.cancellation-policies') }}" @class(['active' => request()->routeIs('rates.cancellation-policies*')]) @if (request()->routeIs('rates.cancellation-policies*')) aria-current="page" @endif>
+                                    <span>Cancellation policies</span>
+                                </a>
+                                <a href="{{ route('rates.stay-restrictions') }}" @class(['active' => request()->routeIs('rates.stay-restrictions*')]) @if (request()->routeIs('rates.stay-restrictions*')) aria-current="page" @endif>
+                                    <span>Stay restrictions</span>
+                                </a>
+                                <a href="{{ route('rates.promotions') }}" @class(['active' => request()->routeIs('rates.promotions*')]) @if (request()->routeIs('rates.promotions*')) aria-current="page" @endif>
+                                    <span>Promotions</span>
+                                </a>
+                                <a href="{{ route('rates.taxes-service-charges') }}" @class(['active' => request()->routeIs('rates.taxes-service-charges*')]) @if (request()->routeIs('rates.taxes-service-charges*')) aria-current="page" @endif>
+                                    <span>Taxes and service charges</span>
+                                </a>
+                            </div>
+                        </details>
+                    @endcan
+                </div>
+            </div>
+        @endcanany
+
         @canany(['users.view', 'roles.view', 'settings.view'])
             <div role="group" aria-labelledby="sidebar-administration-heading">
                 <h2 id="sidebar-administration-heading" class="m-0 px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--side-muted)]">Administration</h2>
                 <div class="space-y-1">
                     @can('users.view')
-                        <a href="{{ route('team') }}" @class(['active' => request()->routeIs('team')]) @if (request()->routeIs('team')) aria-current="page" @endif>
+                        <a href="{{ route('team') }}" @class(['active' => request()->routeIs('team*')]) @if (request()->routeIs('team*')) aria-current="page" @endif>
                             <x-panel.icon name="team" class="size-5" />
                             <span>Team</span>
                         </a>
                     @endcan
 
                     @can('roles.view')
-                        <a href="{{ route('roles') }}" @class(['active' => request()->routeIs('roles')]) @if (request()->routeIs('roles')) aria-current="page" @endif>
+                        <a href="{{ route('roles') }}" @class(['active' => request()->routeIs('roles*')]) @if (request()->routeIs('roles*')) aria-current="page" @endif>
                             <x-panel.icon name="roles" class="size-5" />
                             <span>Roles &amp; permissions</span>
                         </a>
                     @endcan
 
                     @can('settings.view')
-                        <a href="{{ route('settings') }}" @class(['active' => request()->routeIs('settings')]) @if (request()->routeIs('settings')) aria-current="page" @endif>
+                        <a href="{{ route('settings') }}" @class(['active' => request()->routeIs('settings*')]) @if (request()->routeIs('settings*')) aria-current="page" @endif>
                             <x-panel.icon name="settings" class="size-5" />
                             <span>Settings</span>
                         </a>
@@ -139,9 +214,9 @@
                     href="{{ route('account') }}"
                     @class([
                         'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition hover:bg-app focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
-                        'bg-brand-soft text-brand' => request()->routeIs('account'),
+                        'bg-brand-soft text-brand' => request()->routeIs('account*'),
                     ])
-                    @if (request()->routeIs('account')) aria-current="page" @endif
+                    @if (request()->routeIs('account*')) aria-current="page" @endif
                 >
                     <x-panel.icon name="account" class="size-4 shrink-0" stroke-width="1.8" />
                     Account settings
