@@ -10,6 +10,7 @@ use App\Models\RatePlan;
 use App\Models\Reservation;
 use App\Models\Room;
 use App\Models\User;
+use App\Services\MoneyAmount;
 use App\Services\ReservationBookingService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
@@ -38,7 +39,7 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
 
     public string $checkOut = '';
 
-    public int $depositRequired = 0;
+    public string $depositRequired = '0.00';
 
     public string $specialRequests = '';
 
@@ -99,7 +100,7 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
             $this->source = $reservation->source->value;
             $this->checkIn = $reservation->check_in->toDateString();
             $this->checkOut = $reservation->check_out->toDateString();
-            $this->depositRequired = $reservation->deposit_required;
+            $this->depositRequired = MoneyAmount::fromMinorUnits($reservation->deposit_required);
             $this->specialRequests = $reservation->special_requests ?? '';
             $this->folioId = $branch->folios()->where('reservation_id', $reservation->getKey())->value('id');
             $this->roomSelections = $reservation->rooms
@@ -299,7 +300,7 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
             'roomSelections.*.infants' => ['required', 'integer', 'min:0', 'max:255'],
             'checkIn' => $checkInRules,
             'checkOut' => ['required', 'date', $checkOutRule],
-            'depositRequired' => ['required', 'integer', 'min:0', 'max:999999999999'],
+            'depositRequired' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999999.99'],
             'specialRequests' => ['nullable', 'string', 'max:2000'],
         ]);
 
@@ -318,7 +319,7 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
             'source' => $validated['source'],
             'check_in' => $validated['checkIn'],
             'check_out' => $validated['checkOut'],
-            'deposit_required' => (int) $validated['depositRequired'],
+            'deposit_required' => MoneyAmount::toMinorUnits($validated['depositRequired']),
             'special_requests' => $validated['specialRequests'] ?: null,
         ];
         $bookingService = app(ReservationBookingService::class);
@@ -394,7 +395,7 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
             <section class="flex flex-col gap-4" aria-labelledby="reservation-details-title">
                 <div>
                     <h3 id="reservation-details-title" class="text-lg font-semibold text-ink">Booking details</h3>
-                    <p class="text-sm text-muted">All monetary values are stored in the branch currency’s minor units ({{ $currency }}).</p>
+                    <p class="text-sm text-muted">Enter monetary values in the branch currency ({{ $currency }}).</p>
                 </div>
                 <div class="grid gap-4 sm:grid-cols-2">
                     <div class="flex flex-col gap-2">
@@ -540,8 +541,8 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                 </div>
                 <div class="grid gap-4 sm:grid-cols-2">
                     <div class="flex flex-col gap-2">
-                        <label for="reservation-deposit" class="text-sm font-medium text-ink">Deposit required (minor units)</label>
-                        <input id="reservation-deposit" class="phase1-input" type="number" min="0" wire:model="depositRequired">
+                        <label for="reservation-deposit" class="text-sm font-medium text-ink">Deposit required ({{ $currency }})</label>
+                        <input id="reservation-deposit" class="phase1-input" type="number" min="0" step="0.01" wire:model="depositRequired">
                         @error('depositRequired') <p class="text-sm text-danger">{{ $message }}</p> @enderror
                     </div>
                     <div class="flex flex-col gap-2 sm:col-span-2">

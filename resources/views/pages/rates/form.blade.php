@@ -6,6 +6,7 @@ use App\Models\RatePlan;
 use App\Models\Room;
 use App\Models\RoomType;
 use App\Models\User;
+use App\Services\MoneyAmount;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -33,7 +34,7 @@ new #[Layout('layouts.app')] class extends Component
      */
     public array $rateDays = [1, 2, 3, 4, 5, 6, 7];
 
-    public int $ratePrice = 0;
+    public string $ratePrice = '0.00';
 
     /**
      * @var array<int, array{id: int, name: string}>
@@ -103,7 +104,7 @@ new #[Layout('layouts.app')] class extends Component
             ->filter(fn (int $day): bool => ($rate->days_of_week & (1 << ($day - 1))) !== 0)
             ->values()
             ->all();
-        $this->ratePrice = $rate->price;
+        $this->ratePrice = MoneyAmount::fromMinorUnits($rate->price);
     }
 
     public function save(): void
@@ -134,7 +135,7 @@ new #[Layout('layouts.app')] class extends Component
             'rateEndDate' => ['required', 'date', 'after_or_equal:rateStartDate'],
             'rateDays' => ['required', 'array', 'min:1'],
             'rateDays.*' => ['required', 'integer', 'distinct', Rule::in([1, 2, 3, 4, 5, 6, 7])],
-            'ratePrice' => ['required', 'integer', 'min:0', 'max:999999999999'],
+            'ratePrice' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999999.99'],
         ]);
 
         if ((bool) $validated['rateRoomId'] === (bool) $validated['rateRoomTypeId']) {
@@ -161,7 +162,7 @@ new #[Layout('layouts.app')] class extends Component
             'start_date' => $validated['rateStartDate'],
             'end_date' => $validated['rateEndDate'],
             'days_of_week' => collect($validated['rateDays'])->sum(fn (int $day): int => 1 << ($day - 1)),
-            'price' => $validated['ratePrice'],
+            'price' => MoneyAmount::toMinorUnits($validated['ratePrice']),
         ];
 
         if ($rate === null) {
@@ -253,8 +254,8 @@ new #[Layout('layouts.app')] class extends Component
                     @error('rateEndDate') <p class="phase1-error">{{ $message }}</p> @enderror
                 </div>
                 <div class="flex flex-col gap-2">
-                    <label class="phase1-label" for="rate-price">Price ({{ $currency }} minor units)</label>
-                    <input id="rate-price" class="phase1-input" type="number" min="0" wire:model="ratePrice" required>
+                    <label class="phase1-label" for="rate-price">Price ({{ $currency }})</label>
+                    <input id="rate-price" class="phase1-input" type="number" min="0" step="0.01" wire:model="ratePrice" required>
                     @error('ratePrice') <p class="phase1-error">{{ $message }}</p> @enderror
                 </div>
             </div>

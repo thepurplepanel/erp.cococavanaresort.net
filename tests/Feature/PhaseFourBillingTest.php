@@ -30,6 +30,7 @@ use Carbon\CarbonImmutable;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -191,24 +192,28 @@ class PhaseFourBillingTest extends TestCase
             'type' => 'cash',
             'is_active' => true,
         ]);
-        app(PaymentService::class)->record(
-            $branch,
-            $folio,
-            $paymentMethod->getKey(),
-            3_000,
-            PaymentType::Deposit,
-            null,
-            $user,
-        );
-
-        $this->actingAs($user)
-            ->get(route('billing.folios.show', $folio->getKey()))
-            ->assertOk()
+        setPermissionsTeamId($branch->getKey());
+        Livewire::actingAs($user)
+            ->test('pages::billing.folios.show', ['folio' => $folio->getKey()])
+            ->set('paymentMethodId', (string) $paymentMethod->getKey())
+            ->set('amount', '30.00')
+            ->set('paymentType', PaymentType::Deposit->value)
+            ->call('recordPayment')
+            ->assertHasNoErrors()
+            ->assertSeeText('Amount (PHP)')
+            ->assertSeeText('Enter positive amounts in PHP.')
             ->assertSeeText('Reservation balance due')
             ->assertSeeText('PHP 170.00')
             ->assertSeeText('Down payment before confirmation: PHP 50.00')
             ->assertSeeText('Folio ledger balance')
             ->assertSeeText('PHP -30.00');
+        setPermissionsTeamId(null);
+
+        $this->assertDatabaseHas('payments', [
+            'folio_id' => $folio->getKey(),
+            'amount' => 3_000,
+            'type' => 'deposit',
+        ]);
     }
 
     public function test_billing_routes_are_permission_protected_and_folios_are_branch_scoped(): void

@@ -4,6 +4,7 @@ use App\Models\Branch;
 use App\Models\PromoCode;
 use App\Models\RatePlan;
 use App\Models\User;
+use App\Services\MoneyAmount;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Layout;
@@ -19,7 +20,9 @@ new #[Layout('layouts.app')] class extends Component
 
     public string $discountType = 'percent';
 
-    public int $discountValue = 10;
+    public string $discountValue = '10';
+
+    public string $currency = 'PHP';
 
     public string $validFrom = '';
 
@@ -38,6 +41,7 @@ new #[Layout('layouts.app')] class extends Component
     {
         $user = $this->authorizedUser();
         $branch = $this->currentBranch($user);
+        $this->currency = $branch->currency;
         $this->ratePlans = $branch->ratePlans()
             ->where('is_active', true)
             ->orderBy('name')
@@ -60,7 +64,9 @@ new #[Layout('layouts.app')] class extends Component
         $this->promoRatePlanId = (string) $promoCode->rate_plan_id;
         $this->promoCode = $promoCode->code;
         $this->discountType = $promoCode->discount_type;
-        $this->discountValue = $promoCode->discount_value;
+        $this->discountValue = $promoCode->discount_type === 'fixed'
+            ? MoneyAmount::fromMinorUnits($promoCode->discount_value)
+            : (string) $promoCode->discount_value;
         $this->validFrom = $promoCode->valid_from->toDateString();
         $this->validTo = $promoCode->valid_to->toDateString();
         $this->usageLimit = (string) ($promoCode->usage_limit ?? '');
@@ -81,6 +87,10 @@ new #[Layout('layouts.app')] class extends Component
             $codeRule->ignore($promoCode->id);
         }
 
+        $discountValueRules = $this->discountType === 'fixed'
+            ? ['required', 'numeric', 'decimal:0,2', 'min:0.01', 'max:9999999999.99']
+            : ['required', 'integer', 'min:1', 'max:999999999999'];
+
         $validated = $this->validate([
             'promoRatePlanId' => [
                 'required',
@@ -92,14 +102,14 @@ new #[Layout('layouts.app')] class extends Component
             ],
             'promoCode' => ['required', 'string', 'max:50', 'regex:/^[A-Z0-9-]+$/', $codeRule],
             'discountType' => ['required', Rule::in(['percent', 'fixed'])],
-            'discountValue' => ['required', 'integer', 'min:1', 'max:999999999999'],
+            'discountValue' => $discountValueRules,
             'validFrom' => ['required', 'date'],
             'validTo' => ['required', 'date', 'after_or_equal:validFrom'],
             'usageLimit' => ['nullable', 'integer', 'min:1', 'max:4294967295'],
             'isActive' => ['required', 'boolean'],
         ]);
 
-        if ($validated['discountType'] === 'percent' && $validated['discountValue'] > 100) {
+        if ($validated['discountType'] === 'percent' && (int) $validated['discountValue'] > 100) {
             $this->addError('discountValue', 'Percentage discounts cannot exceed 100.');
 
             return;
@@ -109,7 +119,9 @@ new #[Layout('layouts.app')] class extends Component
             'rate_plan_id' => $validated['promoRatePlanId'],
             'code' => $validated['promoCode'],
             'discount_type' => $validated['discountType'],
-            'discount_value' => $validated['discountValue'],
+            'discount_value' => $validated['discountType'] === 'fixed'
+                ? MoneyAmount::toMinorUnits($validated['discountValue'])
+                : (int) $validated['discountValue'],
             'valid_from' => $validated['validFrom'],
             'valid_to' => $validated['validTo'],
             'usage_limit' => $validated['usageLimit'] ?: null,
@@ -172,15 +184,17 @@ new #[Layout('layouts.app')] class extends Component
             </div>
             <div class="flex flex-col gap-2">
                 <label class="phase1-label" for="discount-type">Discount type</label>
-                <select id="discount-type" class="phase1-input" wire:model="discountType">
+                <select id="discount-type" class="phase1-input" wire:model.live="discountType">
                     <option value="percent">Percent</option>
-                    <option value="fixed">Fixed minor units</option>
+                    <option value="fixed">Fixed amount ({{ $currency }})</option>
                 </select>
                 @error('discountType') <p class="phase1-error">{{ $message }}</p> @enderror
             </div>
             <div class="flex flex-col gap-2">
-                <label class="phase1-label" for="discount-value">Discount value</label>
-                <input id="discount-value" class="phase1-input" type="number" min="1" wire:model="discountValue" required>
+                <label class="phase1-label" for="discount-value">
+                    {{ $discountType === 'fixed' ? 'Discount amount ('.$currency.')' : 'Discount percentage' }}
+                </label>
+                <input id="discount-value" class="phase1-input" type="number" min="{{ $discountType === 'fixed' ? '0.01' : '1' }}" step="{{ $discountType === 'fixed' ? '0.01' : '1' }}" wire:model="discountValue" required>
                 @error('discountValue') <p class="phase1-error">{{ $message }}</p> @enderror
             </div>
             <div class="flex flex-col gap-2">

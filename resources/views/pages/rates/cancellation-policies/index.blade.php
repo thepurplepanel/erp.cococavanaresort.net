@@ -8,8 +8,10 @@ use Livewire\Component;
 
 new #[Layout('layouts.app')] class extends Component
 {
+    public string $currency = 'PHP';
+
     /**
-     * @var array<int, array{id: int, name: string, free_cancel_days: int, penalty_type: string, penalty_value: int, no_show_penalty: int, rate_plan_count: int}>
+     * @var array<int, array{id: int, name: string, free_cancel_days: int, penalty_display: string, no_show_penalty: int, rate_plan_count: int}>
      */
     public array $policies = [];
 
@@ -23,6 +25,7 @@ new #[Layout('layouts.app')] class extends Component
 
         abort_unless($branch instanceof Branch, 403);
 
+        $this->currency = $branch->currency;
         $this->policies = $branch->cancellationPolicies()
             ->withCount('ratePlans')
             ->orderBy('name')
@@ -32,8 +35,12 @@ new #[Layout('layouts.app')] class extends Component
                 'id' => $policy->id,
                 'name' => $policy->name,
                 'free_cancel_days' => $policy->free_cancel_days,
-                'penalty_type' => $policy->penalty_type,
-                'penalty_value' => $policy->penalty_value,
+                'penalty_display' => match ($policy->penalty_type) {
+                    'fixed' => $branch->currency.' '.number_format($policy->penalty_value / 100, 2).' fixed penalty',
+                    'nights' => $policy->penalty_value.' '.($policy->penalty_value === 1 ? 'night' : 'nights').' penalty',
+                    'percent' => $policy->penalty_value.'% penalty',
+                    default => 'No cancellation penalty',
+                },
                 'no_show_penalty' => $policy->no_show_penalty,
                 'rate_plan_count' => $policy->rate_plans_count,
             ])
@@ -72,8 +79,8 @@ new #[Layout('layouts.app')] class extends Component
                 <div class="flex min-w-0 flex-col gap-1">
                     <h4 class="font-semibold text-ink">{{ $policy['name'] }}</h4>
                     <p class="text-sm text-muted">
-                        {{ $policy['free_cancel_days'] }} free cancellation days · {{ $policy['penalty_type'] }} penalty ({{ $policy['penalty_value'] }})
-                        · no-show {{ $policy['no_show_penalty'] }} minor units · used by {{ $policy['rate_plan_count'] }} plans
+                        {{ $policy['free_cancel_days'] }} free cancellation days · {{ $policy['penalty_display'] }}
+                        · no-show {{ $currency }} {{ number_format($policy['no_show_penalty'] / 100, 2) }} · used by {{ $policy['rate_plan_count'] }} plans
                     </p>
                 </div>
                 @can('rates.manage')

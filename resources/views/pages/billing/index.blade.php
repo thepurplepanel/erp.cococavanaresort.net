@@ -137,7 +137,7 @@ new #[Layout('layouts.app'), Title('Billing')] class extends Component
         <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
             <div>
                 <h3 id="folios-list-title" class="text-lg font-semibold text-ink">Branch folios</h3>
-                <p class="text-sm text-muted">The first 100 matching folios are shown. Balances use branch currency minor units.</p>
+                <p class="text-sm text-muted">The first 100 matching folios are shown. Balances are displayed in each folio’s branch currency.</p>
             </div>
             <div class="grid gap-3 sm:grid-cols-2">
                 <label class="sr-only" for="folio-search">Search folios</label>

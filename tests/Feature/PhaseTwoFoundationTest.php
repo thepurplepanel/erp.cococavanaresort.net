@@ -91,10 +91,10 @@ class PhaseTwoFoundationTest extends TestCase
                 ->set('maxAdults', 2)
                 ->set('maxChildren', 1)
                 ->set('maxOccupancy', 3)
-                ->set('baseRate', 15000)
+                ->set('baseRate', '150.25')
                 ->set('includedMax', 2)
-                ->set('extraAdultFee', 1000)
-                ->set('extraChildFee', 500)
+                ->set('extraAdultFee', '10.50')
+                ->set('extraChildFee', '5.75')
                 ->set('amenityIds', [$amenity->id])
                 ->call('save')
                 ->assertHasNoErrors()
@@ -114,6 +114,7 @@ class PhaseTwoFoundationTest extends TestCase
             ->get(route('rooms'))
             ->assertOk()
             ->assertSeeText('Room inventory')
+            ->assertSeeText('Base rate: PHP 150.25')
             ->assertSee(route('rooms.categories'))
             ->assertSee(route('rooms.amenities'));
         $this->actingAs($user)
@@ -127,6 +128,9 @@ class PhaseTwoFoundationTest extends TestCase
 
         $room = Room::query()->where('branch_id', $branch->id)->where('number', 'V-101')->firstOrFail();
         $this->assertSame('blocked', $room->status);
+        $this->assertSame(15_025, $room->base_rate);
+        $this->assertSame(1_050, $room->extra_adult_fee);
+        $this->assertSame(575, $room->extra_child_fee);
 
         $this->assertDatabaseHas('amenity_room', [
             'branch_id' => $branch->id,
@@ -179,7 +183,7 @@ class PhaseTwoFoundationTest extends TestCase
             Livewire::actingAs($user)
                 ->test('pages::rooms.form', ['room' => $room])
                 ->set('roomName', 'Garden Suite 101')
-                ->set('baseRate', 22000)
+                ->set('baseRate', '220.00')
                 ->set('roomIsActive', false)
                 ->call('save')
                 ->assertHasNoErrors()
@@ -342,12 +346,20 @@ class PhaseTwoFoundationTest extends TestCase
                 ->set('freeCancelDays', 2)
                 ->set('penaltyType', 'percent')
                 ->set('penaltyValue', 50)
-                ->set('noShowPenalty', 15000)
+                ->set('noShowPenalty', '150.25')
                 ->call('save')
                 ->assertHasNoErrors()
                 ->assertRedirect(route('rates.cancellation-policies'));
 
             $policy = CancellationPolicy::query()->where('branch_id', $branch->id)->firstOrFail();
+
+            Livewire::actingAs($user)
+                ->test('pages::rates.cancellation-policies.form', ['cancellationPolicy' => $policy])
+                ->set('penaltyType', 'fixed')
+                ->set('penaltyValue', '125.75')
+                ->call('save')
+                ->assertHasNoErrors()
+                ->assertRedirect(route('rates.cancellation-policies'));
 
             Livewire::actingAs($user)
                 ->test('pages::rates.rate-plans.form')
@@ -375,6 +387,15 @@ class PhaseTwoFoundationTest extends TestCase
                 ->assertHasNoErrors()
                 ->assertRedirect(route('rates.promotions'));
 
+            $promoCode = PromoCode::query()->where('branch_id', $branch->id)->firstOrFail();
+            Livewire::actingAs($user)
+                ->test('pages::rates.promotions.form', ['promoCode' => $promoCode])
+                ->set('discountType', 'fixed')
+                ->set('discountValue', '12.34')
+                ->call('save')
+                ->assertHasNoErrors()
+                ->assertRedirect(route('rates.promotions'));
+
             Livewire::actingAs($user)
                 ->test('pages::rates.form')
                 ->set('rateRoomTypeId', (string) $roomType->id)
@@ -382,7 +403,7 @@ class PhaseTwoFoundationTest extends TestCase
                 ->set('rateStartDate', $startDate)
                 ->set('rateEndDate', $endDate)
                 ->set('rateDays', [1, 3, 5])
-                ->set('ratePrice', 17500)
+                ->set('ratePrice', '175.75')
                 ->call('save')
                 ->assertHasNoErrors()
                 ->assertRedirect(route('rates.seasonal-rates'));
@@ -417,8 +438,37 @@ class PhaseTwoFoundationTest extends TestCase
 
         $this->assertDatabaseHas('cancellation_policies', ['branch_id' => $branch->id, 'name' => 'Flexible cancellation']);
         $this->assertDatabaseHas('rate_plans', ['branch_id' => $branch->id, 'code' => 'FLEX']);
-        $this->assertDatabaseHas('promo_codes', ['branch_id' => $branch->id, 'code' => 'SUMMER20']);
-        $this->assertDatabaseHas('rates', ['branch_id' => $branch->id, 'room_type_id' => $roomType->id, 'days_of_week' => 21]);
+        $this->assertDatabaseHas('cancellation_policies', [
+            'branch_id' => $branch->id,
+            'penalty_type' => 'fixed',
+            'penalty_value' => 12_575,
+            'no_show_penalty' => 15_025,
+        ]);
+        $this->assertDatabaseHas('promo_codes', [
+            'branch_id' => $branch->id,
+            'code' => 'SUMMER20',
+            'discount_type' => 'fixed',
+            'discount_value' => 1_234,
+        ]);
+        $this->assertDatabaseHas('rates', [
+            'branch_id' => $branch->id,
+            'room_type_id' => $roomType->id,
+            'days_of_week' => 21,
+            'price' => 17_575,
+        ]);
+        $this->actingAs($user)
+            ->get(route('rates.cancellation-policies'))
+            ->assertOk()
+            ->assertSeeText('PHP 125.75 fixed penalty')
+            ->assertSeeText('PHP 150.25');
+        $this->actingAs($user)
+            ->get(route('rates.promotions'))
+            ->assertOk()
+            ->assertSeeText('PHP 12.34 discount');
+        $this->actingAs($user)
+            ->get(route('rates.seasonal-rates'))
+            ->assertOk()
+            ->assertSeeText('PHP 175.75');
         $this->assertDatabaseHas('rate_restrictions', ['branch_id' => $branch->id, 'room_type_id' => $roomType->id, 'min_stay' => 2]);
         $this->assertDatabaseHas('tax_rules', ['branch_id' => $branch->id, 'name' => 'Local lodging tax', 'rate_bps' => 1200]);
         $this->assertSame(1, PromoCode::query()->where('branch_id', $branch->id)->count());
@@ -483,6 +533,7 @@ class PhaseTwoFoundationTest extends TestCase
 
             Livewire::actingAs($user)
                 ->test('pages::rates.promotions.form', ['promoCode' => $promoCode])
+                ->set('discountType', 'percent')
                 ->set('discountValue', 25)
                 ->call('save')
                 ->assertHasNoErrors()
@@ -490,7 +541,7 @@ class PhaseTwoFoundationTest extends TestCase
 
             Livewire::actingAs($user)
                 ->test('pages::rates.form', ['rate' => $rate])
-                ->set('ratePrice', 22000)
+                ->set('ratePrice', '220.00')
                 ->call('save')
                 ->assertHasNoErrors()
                 ->assertRedirect(route('rates.seasonal-rates'));
@@ -617,7 +668,7 @@ class PhaseTwoFoundationTest extends TestCase
                 ->set('ratePlanId', (string) $ratePlan->id)
                 ->set('rateStartDate', $startDate)
                 ->set('rateEndDate', $endDate)
-                ->set('ratePrice', 17500)
+                ->set('ratePrice', '175.00')
                 ->call('save')
                 ->assertHasErrors('rateRoomTypeId');
 

@@ -80,7 +80,7 @@ new #[Layout('layouts.app')] class extends Component
                     <p class="text-sm text-muted">{{ ucfirst($rate['stay_type']) }} · {{ $rate['start_date'] }} to {{ $rate['end_date'] }} · day mask {{ $rate['days_of_week'] }}</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
-                    <p class="font-semibold text-ink">{{ $currency }} {{ number_format($rate['price']) }} minor units</p>
+                    <p class="font-semibold text-ink">{{ $currency }} {{ number_format($rate['price'] / 100, 2) }}</p>
                     @can('rates.manage')
                         <a class="phase1-button phase1-button-secondary" href="{{ route('rates.seasonal-rates.edit', $rate['id']) }}">Edit rate</a>
                     @endcan

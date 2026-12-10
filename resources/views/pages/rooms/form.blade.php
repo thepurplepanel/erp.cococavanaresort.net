@@ -5,6 +5,7 @@ use App\Models\Branch;
 use App\Models\Room;
 use App\Models\RoomType;
 use App\Models\User;
+use App\Services\MoneyAmount;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
@@ -31,13 +32,13 @@ new class extends Component
 
     public int $maxOccupancy = 2;
 
-    public int $baseRate = 0;
+    public string $baseRate = '0.00';
 
     public int $includedMax = 2;
 
-    public int $extraAdultFee = 0;
+    public string $extraAdultFee = '0.00';
 
-    public int $extraChildFee = 0;
+    public string $extraChildFee = '0.00';
 
     public string $stayTypes = 'night';
 
@@ -104,10 +105,10 @@ new class extends Component
         $this->maxAdults = $room->max_adults;
         $this->maxChildren = $room->max_children;
         $this->maxOccupancy = $room->max_occupancy;
-        $this->baseRate = $room->base_rate;
+        $this->baseRate = MoneyAmount::fromMinorUnits($room->base_rate);
         $this->includedMax = $room->included_max;
-        $this->extraAdultFee = $room->extra_adult_fee;
-        $this->extraChildFee = $room->extra_child_fee;
+        $this->extraAdultFee = MoneyAmount::fromMinorUnits($room->extra_adult_fee);
+        $this->extraChildFee = MoneyAmount::fromMinorUnits($room->extra_child_fee);
         $this->stayTypes = $room->stay_types;
         $this->roomStatus = $room->status;
         $this->roomNotes = $room->notes ?? '';
@@ -181,10 +182,10 @@ new class extends Component
             'maxAdults' => ['required', 'integer', 'min:1', 'max:255'],
             'maxChildren' => ['required', 'integer', 'min:0', 'max:255'],
             'maxOccupancy' => ['required', 'integer', 'min:1', 'max:255'],
-            'baseRate' => ['required', 'integer', 'min:0', 'max:999999999999'],
+            'baseRate' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999999.99'],
             'includedMax' => ['required', 'integer', 'min:1', 'max:255'],
-            'extraAdultFee' => ['required', 'integer', 'min:0', 'max:999999999999'],
-            'extraChildFee' => ['required', 'integer', 'min:0', 'max:999999999999'],
+            'extraAdultFee' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999999.99'],
+            'extraChildFee' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999999.99'],
             'stayTypes' => ['required', Rule::in(['night', 'day', 'both'])],
             'roomStatus' => ['required', Rule::in(['available', 'out_of_order', 'blocked'])],
             'roomNotes' => ['nullable', 'string', 'max:2000'],
@@ -213,10 +214,10 @@ new class extends Component
             'max_adults' => $validated['maxAdults'],
             'max_children' => $validated['maxChildren'],
             'max_occupancy' => $validated['maxOccupancy'],
-            'base_rate' => $validated['baseRate'],
+            'base_rate' => MoneyAmount::toMinorUnits($validated['baseRate']),
             'included_max' => $validated['includedMax'],
-            'extra_adult_fee' => $validated['extraAdultFee'],
-            'extra_child_fee' => $validated['extraChildFee'],
+            'extra_adult_fee' => MoneyAmount::toMinorUnits($validated['extraAdultFee']),
+            'extra_child_fee' => MoneyAmount::toMinorUnits($validated['extraChildFee']),
             'stay_types' => $validated['stayTypes'],
             'status' => $validated['roomStatus'],
             'is_active' => $validated['roomIsActive'],
@@ -309,18 +310,18 @@ new class extends Component
                     @error('includedMax') <p class="phase1-error">{{ $message }}</p> @enderror
                 </div>
                 <div class="flex flex-col gap-2">
-                    <label class="phase1-label" for="room-base-rate">Base rate ({{ $currency }} minor units)</label>
-                    <input id="room-base-rate" class="phase1-input" type="number" min="0" wire:model="baseRate" required>
+                    <label class="phase1-label" for="room-base-rate">Base rate ({{ $currency }})</label>
+                    <input id="room-base-rate" class="phase1-input" type="number" min="0" step="0.01" wire:model="baseRate" required>
                     @error('baseRate') <p class="phase1-error">{{ $message }}</p> @enderror
                 </div>
                 <div class="flex flex-col gap-2">
-                    <label class="phase1-label" for="room-extra-adult-fee">Extra adult fee (minor units)</label>
-                    <input id="room-extra-adult-fee" class="phase1-input" type="number" min="0" wire:model="extraAdultFee" required>
+                    <label class="phase1-label" for="room-extra-adult-fee">Extra adult fee ({{ $currency }})</label>
+                    <input id="room-extra-adult-fee" class="phase1-input" type="number" min="0" step="0.01" wire:model="extraAdultFee" required>
                     @error('extraAdultFee') <p class="phase1-error">{{ $message }}</p> @enderror
                 </div>
                 <div class="flex flex-col gap-2">
-                    <label class="phase1-label" for="room-extra-child-fee">Extra child fee (minor units)</label>
-                    <input id="room-extra-child-fee" class="phase1-input" type="number" min="0" wire:model="extraChildFee" required>
+                    <label class="phase1-label" for="room-extra-child-fee">Extra child fee ({{ $currency }})</label>
+                    <input id="room-extra-child-fee" class="phase1-input" type="number" min="0" step="0.01" wire:model="extraChildFee" required>
                     @error('extraChildFee') <p class="phase1-error">{{ $message }}</p> @enderror
                 </div>
                 <div class="flex flex-col gap-2">

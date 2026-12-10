@@ -4,6 +4,7 @@ use App\Enums\CompanyType;
 use App\Models\Branch;
 use App\Models\Company;
 use App\Models\User;
+use App\Services\MoneyAmount;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
@@ -25,12 +26,15 @@ new #[Layout('layouts.app'), Title('Company profile')] class extends Component
 
     public string $phone = '';
 
-    public int $creditLimit = 0;
+    public string $creditLimit = '0.00';
+
+    public string $currency = 'PHP';
 
     public function mount(?Company $company = null): void
     {
         $user = $this->authorizedUser();
         $branch = $this->currentBranch($user);
+        $this->currency = $branch->currency;
 
         if ($company === null) {
             return;
@@ -44,7 +48,7 @@ new #[Layout('layouts.app'), Title('Company profile')] class extends Component
         $this->contactName = $company->contact_name ?? '';
         $this->email = $company->email ?? '';
         $this->phone = $company->phone ?? '';
-        $this->creditLimit = $company->credit_limit;
+        $this->creditLimit = MoneyAmount::fromMinorUnits($company->credit_limit);
     }
 
     public function save(): void
@@ -58,7 +62,7 @@ new #[Layout('layouts.app'), Title('Company profile')] class extends Component
             'contactName' => ['nullable', 'string', 'max:255'],
             'email' => ['nullable', 'email', 'max:255'],
             'phone' => ['nullable', 'string', 'max:50'],
-            'creditLimit' => ['required', 'integer', 'min:0', 'max:999999999999'],
+            'creditLimit' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999999.99'],
         ]);
 
         $attributes = [
@@ -68,7 +72,7 @@ new #[Layout('layouts.app'), Title('Company profile')] class extends Component
             'contact_name' => $validated['contactName'] ?: null,
             'email' => $validated['email'] ?: null,
             'phone' => $validated['phone'] ?: null,
-            'credit_limit' => $validated['creditLimit'],
+            'credit_limit' => MoneyAmount::toMinorUnits($validated['creditLimit']),
         ];
 
         if ($this->companyId === null) {
@@ -143,8 +147,8 @@ new #[Layout('layouts.app'), Title('Company profile')] class extends Component
                 <input id="company-phone" class="phase1-input" type="tel" wire:model="phone" autocomplete="tel">
             </div>
             <div class="flex flex-col gap-2">
-                <label for="company-credit-limit" class="text-sm font-medium text-ink">Credit limit (minor units)</label>
-                <input id="company-credit-limit" class="phase1-input" type="number" min="0" wire:model="creditLimit" required>
+                <label for="company-credit-limit" class="text-sm font-medium text-ink">Credit limit ({{ $currency }})</label>
+                <input id="company-credit-limit" class="phase1-input" type="number" min="0" step="0.01" wire:model="creditLimit" required>
                 @error('creditLimit') <p class="text-sm text-danger">{{ $message }}</p> @enderror
             </div>
         </div>

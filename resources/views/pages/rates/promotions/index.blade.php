@@ -8,8 +8,10 @@ use Livewire\Component;
 
 new #[Layout('layouts.app')] class extends Component
 {
+    public string $currency = 'PHP';
+
     /**
-     * @var array<int, array{id: int, code: string, rate_plan: string, discount_type: string, discount_value: int, valid_from: string, valid_to: string, usage_limit: ?int, used_count: int, is_active: bool}>
+     * @var array<int, array{id: int, code: string, rate_plan: string, discount_display: string, valid_from: string, valid_to: string, usage_limit: ?int, used_count: int, is_active: bool}>
      */
     public array $promoCodes = [];
 
@@ -23,6 +25,7 @@ new #[Layout('layouts.app')] class extends Component
 
         abort_unless($branch instanceof Branch, 403);
 
+        $this->currency = $branch->currency;
         $this->promoCodes = $branch->promoCodes()
             ->with('ratePlan:id,name')
             ->orderByDesc('created_at')
@@ -32,8 +35,9 @@ new #[Layout('layouts.app')] class extends Component
                 'id' => $promoCode->id,
                 'code' => $promoCode->code,
                 'rate_plan' => $promoCode->ratePlan?->name ?? 'Unknown plan',
-                'discount_type' => $promoCode->discount_type,
-                'discount_value' => $promoCode->discount_value,
+                'discount_display' => $promoCode->discount_type === 'fixed'
+                    ? $branch->currency.' '.number_format($promoCode->discount_value / 100, 2)
+                    : $promoCode->discount_value.'%',
                 'valid_from' => $promoCode->valid_from->toDateString(),
                 'valid_to' => $promoCode->valid_to->toDateString(),
                 'usage_limit' => $promoCode->usage_limit,
@@ -75,7 +79,7 @@ new #[Layout('layouts.app')] class extends Component
                 <div class="flex min-w-0 flex-col gap-1">
                     <div class="flex flex-wrap items-center gap-2">
                         <h4 class="font-mono font-semibold text-ink">{{ $promoCode['code'] }}</h4>
-                        <span class="text-xs text-muted">{{ $promoCode['discount_value'] }} {{ $promoCode['discount_type'] }} · {{ $promoCode['rate_plan'] }}</span>
+                        <span class="text-xs text-muted">{{ $promoCode['discount_display'] }} discount · {{ $promoCode['rate_plan'] }}</span>
                     </div>
                     <p class="text-sm text-muted">
                         {{ $promoCode['valid_from'] }} to {{ $promoCode['valid_to'] }}

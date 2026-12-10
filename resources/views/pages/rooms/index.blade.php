@@ -150,7 +150,7 @@ new class extends Component
                             @endunless
                         </div>
                         <p class="text-sm text-muted">{{ $room['room_type'] ?? 'Uncategorized' }} · {{ ucfirst($room['stay_types']) }} stay</p>
-                        <p class="text-sm text-ink">Capacity: {{ $room['max_adults'] }} adults, {{ $room['max_children'] }} children ({{ $room['max_occupancy'] }} total) · Base rate: {{ $currency }} {{ number_format($room['base_rate']) }} minor units</p>
+                        <p class="text-sm text-ink">Capacity: {{ $room['max_adults'] }} adults, {{ $room['max_children'] }} children ({{ $room['max_occupancy'] }} total) · Base rate: {{ $currency }} {{ number_format($room['base_rate'] / 100, 2) }}</p>
                         @if ($room['amenities'])
                             <p class="text-xs text-muted">{{ implode(' · ', $room['amenities']) }}</p>
                         @endif

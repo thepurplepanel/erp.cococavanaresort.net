@@ -3,6 +3,7 @@
 use App\Models\Branch;
 use App\Models\CancellationPolicy;
 use App\Models\User;
+use App\Services\MoneyAmount;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -17,27 +18,33 @@ new #[Layout('layouts.app')] class extends Component
 
     public string $penaltyType = 'none';
 
-    public int $penaltyValue = 0;
+    public string $penaltyValue = '0';
 
-    public int $noShowPenalty = 0;
+    public string $noShowPenalty = '0.00';
+
+    public string $currency = 'PHP';
 
     public function mount(?CancellationPolicy $cancellationPolicy = null): void
     {
         $user = $this->authorizedUser();
+        $branch = $this->currentBranch($user);
+        $this->currency = $branch->currency;
 
         if ($cancellationPolicy === null) {
             return;
         }
 
-        $policy = $this->currentBranch($user)->cancellationPolicies()
+        $policy = $branch->cancellationPolicies()
             ->whereKey($cancellationPolicy->getKey())
             ->firstOrFail();
         $this->policyId = $policy->id;
         $this->policyName = $policy->name;
         $this->freeCancelDays = $policy->free_cancel_days;
         $this->penaltyType = $policy->penalty_type;
-        $this->penaltyValue = $policy->penalty_value;
-        $this->noShowPenalty = $policy->no_show_penalty;
+        $this->penaltyValue = $policy->penalty_type === 'fixed'
+            ? MoneyAmount::fromMinorUnits($policy->penalty_value)
+            : (string) $policy->penalty_value;
+        $this->noShowPenalty = MoneyAmount::fromMinorUnits($policy->no_show_penalty);
     }
 
     public function save(): void
@@ -48,12 +55,16 @@ new #[Layout('layouts.app')] class extends Component
             ? null
             : $branch->cancellationPolicies()->whereKey($this->policyId)->firstOrFail();
 
+        $penaltyValueRules = $this->penaltyType === 'fixed'
+            ? ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999999.99']
+            : ['required', 'integer', 'min:0', 'max:999999999999'];
+
         $validated = $this->validate([
             'policyName' => ['required', 'string', 'max:255'],
             'freeCancelDays' => ['required', 'integer', 'min:0', 'max:65535'],
             'penaltyType' => ['required', Rule::in(['none', 'nights', 'percent', 'fixed'])],
-            'penaltyValue' => ['required', 'integer', 'min:0', 'max:999999999999'],
-            'noShowPenalty' => ['required', 'integer', 'min:0', 'max:999999999999'],
+            'penaltyValue' => $penaltyValueRules,
+            'noShowPenalty' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999999.99'],
         ]);
 
         if ($validated['penaltyType'] === 'percent' && $validated['penaltyValue'] > 100) {
@@ -66,8 +77,10 @@ new #[Layout('layouts.app')] class extends Component
             'name' => $validated['policyName'],
             'free_cancel_days' => $validated['freeCancelDays'],
             'penalty_type' => $validated['penaltyType'],
-            'penalty_value' => $validated['penaltyValue'],
-            'no_show_penalty' => $validated['noShowPenalty'],
+            'penalty_value' => $validated['penaltyType'] === 'fixed'
+                ? MoneyAmount::toMinorUnits($validated['penaltyValue'])
+                : (int) $validated['penaltyValue'],
+            'no_show_penalty' => MoneyAmount::toMinorUnits($validated['noShowPenalty']),
         ];
 
         if ($policy === null) {
@@ -121,22 +134,24 @@ new #[Layout('layouts.app')] class extends Component
             </div>
             <div class="flex flex-col gap-2">
                 <label class="phase1-label" for="penalty-type">Penalty type</label>
-                <select id="penalty-type" class="phase1-input" wire:model="penaltyType">
+                <select id="penalty-type" class="phase1-input" wire:model.live="penaltyType">
                     <option value="none">None</option>
                     <option value="nights">Number of nights</option>
                     <option value="percent">Percent</option>
-                    <option value="fixed">Fixed minor units</option>
+                    <option value="fixed">Fixed amount ({{ $currency }})</option>
                 </select>
                 @error('penaltyType') <p class="phase1-error">{{ $message }}</p> @enderror
             </div>
             <div class="flex flex-col gap-2">
-                <label class="phase1-label" for="penalty-value">Penalty value</label>
-                <input id="penalty-value" class="phase1-input" type="number" min="0" wire:model="penaltyValue" required>
+                <label class="phase1-label" for="penalty-value">
+                    {{ $penaltyType === 'fixed' ? 'Penalty amount ('.$currency.')' : 'Penalty value' }}
+                </label>
+                <input id="penalty-value" class="phase1-input" type="number" min="0" step="{{ $penaltyType === 'fixed' ? '0.01' : '1' }}" wire:model="penaltyValue" required>
                 @error('penaltyValue') <p class="phase1-error">{{ $message }}</p> @enderror
             </div>
             <div class="flex flex-col gap-2">
-                <label class="phase1-label" for="no-show-penalty">No-show penalty (minor units)</label>
-                <input id="no-show-penalty" class="phase1-input" type="number" min="0" wire:model="noShowPenalty" required>
+                <label class="phase1-label" for="no-show-penalty">No-show penalty ({{ $currency }})</label>
+                <input id="no-show-penalty" class="phase1-input" type="number" min="0" step="0.01" wire:model="noShowPenalty" required>
                 @error('noShowPenalty') <p class="phase1-error">{{ $message }}</p> @enderror
             </div>
             <div class="flex flex-wrap gap-2 sm:col-span-2">

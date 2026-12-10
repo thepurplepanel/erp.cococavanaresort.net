@@ -11,6 +11,7 @@ use App\Models\Payment;
 use App\Models\User;
 use App\Services\FolioService;
 use App\Services\InvoiceService;
+use App\Services\MoneyAmount;
 use App\Services\PaymentService;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -106,7 +107,7 @@ new #[Layout('layouts.app'), Title('Folio details')] class extends Component
                     ->where('branch_id', $branch->getKey())
                     ->where('is_active', true),
             ],
-            'amount' => ['required', 'integer', 'min:1', 'max:999999999999'],
+            'amount' => ['required', 'numeric', 'decimal:0,2', 'min:0.01', 'max:9999999999.99'],
             'paymentType' => ['required', Rule::enum(PaymentType::class)],
             'reference' => ['nullable', 'string', 'max:255'],
         ]);
@@ -116,7 +117,7 @@ new #[Layout('layouts.app'), Title('Folio details')] class extends Component
                 $branch,
                 $folio,
                 (int) $validated['paymentMethodId'],
-                (int) $validated['amount'],
+                MoneyAmount::toMinorUnits($validated['amount']),
                 PaymentType::from($validated['paymentType']),
                 $validated['reference'] ?: null,
                 $user,
@@ -420,7 +421,7 @@ new #[Layout('layouts.app'), Title('Folio details')] class extends Component
         <section class="phase1-card flex flex-col gap-4" aria-labelledby="record-payment-title">
             <div>
                 <h3 id="record-payment-title" class="text-lg font-semibold text-ink">Record payment or refund</h3>
-                <p class="text-sm text-muted">Use positive minor-unit amounts. Refunds cannot exceed completed payments and deposits.</p>
+                <p class="text-sm text-muted">Enter positive amounts in {{ $folioData['currency'] }}. Refunds cannot exceed completed payments and deposits.</p>
             </div>
             @if ($paymentMethods === [])
                 <p class="text-sm text-muted">Add an active payment method before recording a payment.</p>
@@ -444,8 +445,8 @@ new #[Layout('layouts.app'), Title('Folio details')] class extends Component
                         </select>
                     </label>
                     <label class="flex flex-col gap-2 text-sm font-medium text-ink">
-                        Amount (minor units)
-                        <input class="phase1-input" type="number" min="1" wire:model="amount" required>
+                        Amount ({{ $folioData['currency'] }})
+                        <input class="phase1-input" type="number" min="0.01" step="0.01" wire:model="amount" required>
                     </label>
                     <label class="flex flex-col gap-2 text-sm font-medium text-ink">
                         Reference (optional)

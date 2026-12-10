@@ -356,8 +356,14 @@ class PhaseThreeReservationTest extends TestCase
     {
         [$branch, $guest] = $this->branchWithGuest();
         $user = $this->userWithPermissions($branch, ['reservations.view', 'reservations.manage']);
-        $room = Room::factory()->create(['branch_id' => $branch->getKey()]);
-        $secondRoom = Room::factory()->create(['branch_id' => $branch->getKey()]);
+        $room = Room::factory()->create([
+            'branch_id' => $branch->getKey(),
+            'base_rate' => 20_000,
+        ]);
+        $secondRoom = Room::factory()->create([
+            'branch_id' => $branch->getKey(),
+            'base_rate' => 20_000,
+        ]);
         $ratePlan = RatePlan::factory()->create(['branch_id' => $branch->getKey()]);
         $secondRatePlan = RatePlan::factory()->create(['branch_id' => $branch->getKey()]);
         $checkIn = now()->addDays(5)->toDateString();
@@ -376,7 +382,7 @@ class PhaseThreeReservationTest extends TestCase
             ->set('roomSelections.0.rate_plan_id', (string) $ratePlan->getKey())
             ->set('checkIn', $checkIn)
             ->set('checkOut', $checkOut)
-            ->set('depositRequired', 0)
+            ->set('depositRequired', '50.50')
             ->call('addRoom')
             ->set('roomSelections.1.room_id', (string) $secondRoom->getKey())
             ->set('roomSelections.1.rate_plan_id', (string) $secondRatePlan->getKey())
@@ -388,6 +394,7 @@ class PhaseThreeReservationTest extends TestCase
             'branch_id' => $branch->getKey(),
             'guest_id' => $guest->getKey(),
             'status' => 'pending',
+            'deposit_required' => 5_050,
         ]);
         $this->assertDatabaseCount('reservation_rooms', 2);
         $this->assertDatabaseCount('room_blocks', 4);
@@ -789,7 +796,7 @@ class PhaseThreeReservationTest extends TestCase
             ->test('pages::companies.form')
             ->set('name', 'Island Travel')
             ->set('type', CompanyType::Agent->value)
-            ->set('creditLimit', 50_000)
+            ->set('creditLimit', '500.50')
             ->call('save')
             ->assertHasNoErrors()
             ->assertRedirect(route('companies'));
@@ -802,7 +809,7 @@ class PhaseThreeReservationTest extends TestCase
             'organization_id' => $branch->organization_id,
             'name' => 'Island Travel',
             'type' => 'agent',
-            'credit_limit' => 50_000,
+            'credit_limit' => 50_050,
         ]);
 
         setPermissionsTeamId(null);
