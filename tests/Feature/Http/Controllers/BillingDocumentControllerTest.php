@@ -54,6 +54,7 @@ class BillingDocumentControllerTest extends TestCase
     public function test_issued_invoice_renders_snapshot_lines_and_print_action(): void
     {
         $branch = Branch::factory()->create([
+            'address' => '1 Resort Way, San Juan, Batangas',
             'phone' => '+63 900 000 0000',
             'email' => 'billing@example.test',
             'facebook_url' => 'https://facebook.com/cococavana',
@@ -93,6 +94,8 @@ class BillingDocumentControllerTest extends TestCase
             ->assertSeeText('Room accommodation')
             ->assertSeeText('PHP 115.00')
             ->assertSeeText('PHP 65.00')
+            ->assertSeeText('Address')
+            ->assertSeeText('1 Resort Way, San Juan, Batangas')
             ->assertSeeText('Phone')
             ->assertSeeText('+63 900 000 0000')
             ->assertSeeText('Email')
@@ -101,6 +104,7 @@ class BillingDocumentControllerTest extends TestCase
             ->assertSeeText('https://facebook.com/cococavana')
             ->assertSeeText('Instagram')
             ->assertSeeText('https://instagram.com/cococavana')
+            ->assertDontSee('document-footer-name', false)
             ->assertDontSee('href="https://facebook.com/cococavana"', false);
 
         $invoiceTotalPosition = strpos($response->getContent(), 'Invoice total');

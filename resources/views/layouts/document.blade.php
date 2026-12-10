@@ -120,48 +120,16 @@
                 padding-top: 1rem;
                 color: var(--document-muted);
                 font-size: 0.7rem;
-                text-align: center;
             }
 
-            .document-footer-name {
-                color: var(--document-navy);
-                font-family: Georgia, "Times New Roman", serif;
-                font-size: 0.95rem;
-                font-weight: 600;
-            }
-
-            .document-footer-contact {
-                display: flex;
-                flex-wrap: wrap;
-                justify-content: center;
-                gap: 0.35rem 1rem;
-                margin-top: 0.45rem;
-            }
-
-            .document-footer-contact-item {
-                display: flex;
-                flex-wrap: wrap;
-                gap: 0.25rem;
-            }
-
-            .document-footer-contact-label,
-            .document-footer-social-label {
-                color: var(--document-navy);
-                font-size: 0.62rem;
-                font-weight: 700;
-                letter-spacing: 0.07em;
-                text-transform: uppercase;
-            }
-
-            .document-footer-social-links {
+            .document-footer-details {
                 display: grid;
                 grid-template-columns: repeat(3, minmax(0, 1fr));
                 gap: 0.65rem 1rem;
-                margin-top: 0.85rem;
-                text-align: left;
+                margin-top: 0.25rem;
             }
 
-            .document-footer-social-item {
+            .document-footer-detail {
                 display: flex;
                 min-width: 0;
                 flex-direction: column;
@@ -170,7 +138,19 @@
                 padding-inline-start: 0.55rem;
             }
 
-            .document-footer-social-url {
+            .document-footer-detail-address {
+                grid-column: 1 / -1;
+            }
+
+            .document-footer-detail-label {
+                color: var(--document-navy);
+                font-size: 0.62rem;
+                font-weight: 700;
+                letter-spacing: 0.07em;
+                text-transform: uppercase;
+            }
+
+            .document-footer-detail-value {
                 overflow-wrap: anywhere;
                 color: var(--document-muted);
                 font-size: 0.65rem;
@@ -253,7 +233,7 @@
             }
 
             @media screen and (max-width: 640px) {
-                .document-footer-social-links {
+                .document-footer-details {
                     grid-template-columns: repeat(2, minmax(0, 1fr));
                 }
             }
@@ -271,9 +251,6 @@
                 <header class="mb-8 flex items-start justify-between gap-6 border-b border-border pb-5">
                     <div class="flex flex-col gap-1">
                         <p class="document-wordmark">{{ $branch->name }}</p>
-                        @if ($branch->address)
-                            <p class="text-sm text-muted">{{ $branch->address }}</p>
-                        @endif
                     </div>
                     <div class="document-logo">
                         @if ($branch->logo_path)
@@ -287,7 +264,10 @@
                 @yield('document')
 
                 @php
-                    $branchSocialLinks = collect([
+                    $branchContactDetails = collect([
+                        'Address' => $branch->address,
+                        'Phone' => $branch->phone,
+                        'Email' => $branch->email,
                         'Facebook' => $branch->facebook_url,
                         'Instagram' => $branch->instagram_url,
                         'TikTok' => $branch->tiktok_url,
@@ -296,35 +276,18 @@
                         'Viber' => $branch->viber_url,
                     ])->filter();
                 @endphp
-                <footer class="document-footer">
-                    <p class="document-footer-name">{{ $branch->name }}</p>
-                    @if ($branch->phone || $branch->email)
-                        <div class="document-footer-contact">
-                            @if ($branch->phone)
-                                <span class="document-footer-contact-item">
-                                    <span class="document-footer-contact-label">Phone</span>
-                                    <span>{{ $branch->phone }}</span>
-                                </span>
-                            @endif
-                            @if ($branch->email)
-                                <span class="document-footer-contact-item">
-                                    <span class="document-footer-contact-label">Email</span>
-                                    <span>{{ $branch->email }}</span>
-                                </span>
-                            @endif
-                        </div>
-                    @endif
-                    @if ($branchSocialLinks->isNotEmpty())
-                        <div class="document-footer-social-links" aria-label="Branch social media links">
-                            @foreach ($branchSocialLinks as $label => $url)
-                                <div class="document-footer-social-item">
-                                    <span class="document-footer-social-label">{{ $label }}</span>
-                                    <span class="document-footer-social-url">{{ $url }}</span>
+                @if ($branchContactDetails->isNotEmpty())
+                    <footer class="document-footer" aria-label="Branch contact information">
+                        <div class="document-footer-details">
+                            @foreach ($branchContactDetails as $label => $value)
+                                <div class="document-footer-detail {{ $label === 'Address' ? 'document-footer-detail-address' : '' }}">
+                                    <span class="document-footer-detail-label">{{ $label }}</span>
+                                    <span class="document-footer-detail-value">{{ $value }}</span>
                                 </div>
                             @endforeach
                         </div>
-                    @endif
-                </footer>
+                    </footer>
+                @endif
             </div>
         </main>
     </body>
