@@ -7,6 +7,18 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## Accounting setup
+
+Run the application migrations before using accounting. Grant `accounting.view`, `accounting.manage`, `accounting.approve`, and `accounting.close` as appropriate; existing branch administrators receive these permissions during migration. A different user with approval permission must review general-journal entries, opening balances, and manual reversals.
+
+Use the Accounting menu to open Accounts and setup, Journal entries, Journal approvals, Reconciliation, Financial statements, and Periods and activity separately. Start with Accounts and setup for each branch.
+
+For each branch, use Add account on Accounts and setup to create cash, bank, wallet, or card/gateway clearing accounts, and map every active payment method to one of them before activation. Use an account's Edit action to rename it; its code and classification cannot be changed. Activation starts the books on the branch's current date and is refused if the branch already has folio items or payments. It neither imports nor deletes trial data. Clear trial data only through an authorized reset process before activating; post opening balances through an approved journal request.
+
+Charges, tax and service charges, payments, deposits, refunds, and billing corrections post automatically after activation. Guest receivables and deposits are controlled by billing, and payment methods retain the account used at the time of each payment. Card and gateway clearing balances are not bank balances until transferred. Folio activity must be posted in date order: a backdated charge after later activity on the same folio is rejected to protect historical balances. Accounting periods close forward only; closing a date blocks posting and billing corrections on or before that date. Branch currency cannot be changed after activation.
+
+Reconciliations record a comparison and explanation, not an automatic adjustment; later backdated entries can change the book balance for a comparison date. Financial statements reflect journal entries and are separate from operational reports. Employee advances are not part of this phase.
+
 ## About Laravel
 
 Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:

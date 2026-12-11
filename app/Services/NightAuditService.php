@@ -83,7 +83,7 @@ class NightAuditService
                         continue;
                     }
 
-                    $this->folioService->postRoomNightCharge($lockedBranch, $folio, $roomNight, 'night_audit');
+                    $this->folioService->postRoomNightCharge($lockedBranch, $folio, $roomNight, 'night_audit', $actor);
                 }
 
                 $this->reportSnapshotService->capture($lockedBranch, $businessDate);

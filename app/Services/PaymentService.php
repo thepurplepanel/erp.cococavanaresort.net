@@ -15,6 +15,8 @@ use Illuminate\Validation\ValidationException;
 
 class PaymentService
 {
+    public function __construct(private AccountingBilling $accounting) {}
+
     public function record(
         Branch $branch,
         Folio $folio,
@@ -33,6 +35,7 @@ class PaymentService
         $this->assertBranchMember($branch, $actor);
 
         return DB::transaction(function () use ($branch, $folio, $paymentMethodId, $amount, $type, $reference, $actor): Payment {
+            Branch::query()->lockForUpdate()->findOrFail($branch->getKey());
             $lockedFolio = $branch->folios()->lockForUpdate()->findOrFail($folio->getKey());
 
             if ($lockedFolio->status === FolioStatus::Void) {
@@ -43,6 +46,7 @@ class PaymentService
 
             $paymentMethod = $branch->paymentMethods()
                 ->where('is_active', true)
+                ->lockForUpdate()
                 ->findOrFail($paymentMethodId);
 
             if ($type === PaymentType::Refund) {
@@ -62,7 +66,8 @@ class PaymentService
                 }
             }
 
-            return $branch->payments()->create([
+            $accountId = $this->accounting->paymentAccount($branch, $lockedFolio, $paymentMethod->getKey());
+            $payment = $branch->payments()->create([
                 'folio_id' => $lockedFolio->getKey(),
                 'payment_method_id' => $paymentMethod->getKey(),
                 'type' => $type,
@@ -71,7 +76,11 @@ class PaymentService
                 'reference' => $reference,
                 'paid_at' => now($branch->timezone),
                 'created_by' => $actor?->getKey(),
+                'accounting_account_id' => $accountId,
             ]);
+            $this->accounting->paymentChanged($branch, $lockedFolio, $payment, false, $actor);
+
+            return $payment;
         }, attempts: 3);
     }
 
@@ -86,6 +95,7 @@ class PaymentService
         $this->assertBranchMember($branch, $actor);
 
         return DB::transaction(function () use ($branch, $payment, $reason, $actor): Payment {
+            Branch::query()->lockForUpdate()->findOrFail($branch->getKey());
             $folio = $branch->folios()->lockForUpdate()->findOrFail($payment->folio_id);
             $lockedPayment = $branch->payments()
                 ->where('folio_id', $folio->getKey())
@@ -125,6 +135,7 @@ class PaymentService
                 'voided_by' => $actor?->getKey(),
                 'void_reason' => $reason,
             ])->save();
+            $this->accounting->paymentChanged($branch, $folio, $lockedPayment, true, $actor);
 
             return $lockedPayment;
         }, attempts: 3);

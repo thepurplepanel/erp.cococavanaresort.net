@@ -191,7 +191,7 @@ new #[Layout('layouts.app'), Title('Folio details')] class extends Component
             ->findOrFail($itemId);
 
         try {
-            app(FolioService::class)->reverseItem($branch, $item);
+            app(FolioService::class)->reverseItem($branch, $item, $user);
         } catch (ValidationException $exception) {
             $this->addError('voidReason', collect($exception->errors())->flatten()->first());
 

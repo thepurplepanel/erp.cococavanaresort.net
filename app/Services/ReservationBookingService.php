@@ -673,6 +673,7 @@ class ReservationBookingService
         ReservationStatus $target,
     ): Reservation {
         return DB::transaction(function () use ($branch, $reservation, $target): Reservation {
+            Branch::query()->lockForUpdate()->findOrFail($branch->getKey());
             $lockedReservation = $branch->reservations()
                 ->lockForUpdate()
                 ->findOrFail($reservation->getKey());

@@ -3,6 +3,10 @@
 use App\Models\Branch;
 use App\Models\PaymentMethod;
 use App\Models\User;
+use App\Services\AccountingReports;
+use App\Services\MoneyAmount;
+use Illuminate\Support\Facades\DB;
+use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Component;
@@ -10,7 +14,7 @@ use Livewire\Component;
 new #[Layout('layouts.app'), Title('Payment methods')] class extends Component
 {
     /**
-     * @var array<int, array{id: int, name: string, type: string, is_active: bool}>
+     * @var array<int, array{id: int, name: string, type: string, is_active: bool, accounting_account_id: ?int}>
      */
     public array $paymentMethods = [];
 
@@ -38,14 +42,32 @@ new #[Layout('layouts.app'), Title('Payment methods')] class extends Component
         $this->paymentMethods = $branch->paymentMethods()
             ->orderBy('name')
             ->limit(100)
-            ->get(['id', 'name', 'type', 'is_active'])
+            ->get(['id', 'name', 'type', 'is_active', 'accounting_account_id'])
             ->map(fn (PaymentMethod $paymentMethod): array => [
                 'id' => $paymentMethod->id,
                 'name' => $paymentMethod->name,
                 'type' => $paymentMethod->type->value,
                 'is_active' => $paymentMethod->is_active,
+                'accounting_account_id' => $paymentMethod->accounting_account_id,
             ])
             ->all();
+    }
+
+    /** @return array{book: ?object, accounts: \Illuminate\Support\Collection<int, object>} */
+    #[Computed]
+    public function accounting(): array
+    {
+        $user = $this->authorizedUser();
+        $branch = $this->currentBranch($user);
+        abort_unless($user->can('accounting.view') && $branch->is_active && $user->branches()->whereKey($branch->id)->exists(), 403);
+        $book = DB::table('accounting_books')->where('branch_id', $branch->id)->first();
+
+        return [
+            'book' => $book,
+            'accounts' => $book?->activated_on === null
+                ? collect()
+                : app(AccountingReports::class)->balances($branch, now($branch->timezone)->toDateString())->keyBy('id'),
+        ];
     }
 
     private function authorizedUser(): User
@@ -88,6 +110,16 @@ new #[Layout('layouts.app'), Title('Payment methods')] class extends Component
                 <div>
                     <p class="font-medium text-ink">{{ $paymentMethod['name'] }}</p>
                     <p class="text-sm capitalize text-muted">{{ str_replace('_', ' ', $paymentMethod['type']) }} · {{ $paymentMethod['is_active'] ? 'Active' : 'Inactive' }}</p>
+                    @can('accounting.view')
+                        @if ($this->accounting['book']?->activated_on)
+                            @php($account = $this->accounting['accounts']->get($paymentMethod['accounting_account_id']))
+                            @if ($account)
+                                <p class="text-sm text-muted">Shared account: {{ $account->name }} · {{ $this->accounting['book']->currency }} {{ MoneyAmount::fromMinorUnits((int) $account->debit - (int) $account->credit) }} as of today</p>
+                            @else
+                                <p class="text-sm text-danger">Not mapped to a financial account.</p>
+                            @endif
+                        @endif
+                    @endcan
                 </div>
                 <div class="flex flex-wrap gap-2">
                     <a class="phase1-button phase1-button-secondary w-fit" href="{{ route('billing.payment-methods.edit', $paymentMethod['id']) }}">Edit</a>

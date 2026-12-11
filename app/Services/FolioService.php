@@ -21,6 +21,8 @@ use Illuminate\Validation\ValidationException;
 
 class FolioService
 {
+    public function __construct(private AccountingBilling $accounting) {}
+
     public function openForReservation(Branch $branch, Reservation $reservation): Folio
     {
         return DB::transaction(function () use ($branch, $reservation): Folio {
@@ -110,8 +112,14 @@ class FolioService
         Folio $folio,
         RoomNight $roomNight,
         string $sourceModule,
+        ?User $actor = null,
     ): FolioItem {
-        return DB::transaction(function () use ($branch, $folio, $roomNight, $sourceModule): FolioItem {
+        if ($actor !== null && ! $branch->users()->whereKey($actor->getKey())->exists()) {
+            throw new AuthorizationException('You are not assigned to this branch.');
+        }
+
+        return DB::transaction(function () use ($branch, $folio, $roomNight, $sourceModule, $actor): FolioItem {
+            Branch::query()->lockForUpdate()->findOrFail($branch->getKey());
             $lockedFolio = $branch->folios()
                 ->lockForUpdate()
                 ->findOrFail($folio->getKey());
@@ -156,7 +164,7 @@ class FolioService
                 ?? $lockedRoomNight->reservationRoom->room?->name
                 ?? 'Room';
 
-            return $branch->folioItems()->create([
+            $item = $branch->folioItems()->create([
                 'folio_id' => $lockedFolio->getKey(),
                 'type' => FolioItemType::Charge,
                 'description' => "Room {$roomName} - stay date {$lockedRoomNight->stay_date->toDateString()}",
@@ -170,6 +178,9 @@ class FolioService
                 'source_id' => $lockedRoomNight->getKey(),
                 'posted_on' => $lockedRoomNight->stay_date,
             ]);
+            $this->accounting->itemChanged($branch, $lockedFolio, $item, false, $actor);
+
+            return $item;
         }, attempts: 3);
     }
 
@@ -210,6 +221,7 @@ class FolioService
         }
 
         return DB::transaction(function () use ($branch, $folioItem, $reason, $actor): FolioItem {
+            Branch::query()->lockForUpdate()->findOrFail($branch->getKey());
             $folio = $branch->folios()->lockForUpdate()->findOrFail($folioItem->folio_id);
             $lockedItem = $branch->folioItems()
                 ->where('folio_id', $folio->getKey())
@@ -231,14 +243,20 @@ class FolioService
                 'voided_by' => $actor?->getKey(),
                 'void_reason' => $reason,
             ])->save();
+            $this->accounting->itemChanged($branch, $folio, $lockedItem, true, $actor);
 
             return $lockedItem;
         }, attempts: 3);
     }
 
-    public function reverseItem(Branch $branch, FolioItem $folioItem): FolioItem
+    public function reverseItem(Branch $branch, FolioItem $folioItem, ?User $actor = null): FolioItem
     {
-        return DB::transaction(function () use ($branch, $folioItem): FolioItem {
+        if ($actor !== null && ! $branch->users()->whereKey($actor->getKey())->exists()) {
+            throw new AuthorizationException('You are not assigned to this branch.');
+        }
+
+        return DB::transaction(function () use ($branch, $folioItem, $actor): FolioItem {
+            Branch::query()->lockForUpdate()->findOrFail($branch->getKey());
             $folio = $branch->folios()->lockForUpdate()->findOrFail($folioItem->folio_id);
             $lockedItem = $branch->folioItems()
                 ->where('folio_id', $folio->getKey())
@@ -265,7 +283,7 @@ class FolioService
                 return $existingReversal;
             }
 
-            return $branch->folioItems()->create([
+            $reversal = $branch->folioItems()->create([
                 'folio_id' => $folio->getKey(),
                 'type' => FolioItemType::Reversal,
                 'description' => Str::limit('Reversal - '.$lockedItem->description, 255, ''),
@@ -280,6 +298,9 @@ class FolioService
                 'posted_on' => now($branch->timezone)->toDateString(),
                 'reverses_item_id' => $lockedItem->getKey(),
             ]);
+            $this->accounting->itemChanged($branch, $folio, $reversal, false, $actor);
+
+            return $reversal;
         }, attempts: 3);
     }
 

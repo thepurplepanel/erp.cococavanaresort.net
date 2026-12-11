@@ -40,6 +40,10 @@ class PermissionSeeder extends Seeder
             'night-audits.manage',
             'reports.operations',
             'reports.finance',
+            'accounting.view',
+            'accounting.manage',
+            'accounting.approve',
+            'accounting.close',
         ] as $permission) {
             Permission::firstOrCreate([
                 'name' => $permission,

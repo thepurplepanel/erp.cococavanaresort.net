@@ -102,24 +102,32 @@ new #[Layout('layouts.app')] class extends Component
                 'branchLogo' => $this->branchLogoRules(),
             ]);
             $branch = $this->currentBranch($user);
-            $previousLogoPath = $branch->logo_path;
-            $logoPath = $this->storeBranchLogo($branch);
+            [$previousLogoPath, $logoPath] = DB::transaction(function () use ($branch, $validated): array {
+                $branch = Branch::query()->lockForUpdate()->findOrFail($branch->id);
+                $book = DB::table('accounting_books')->where('branch_id', $branch->id)->lockForUpdate()->first();
+                if ($book?->activated_on !== null && $validated['currency'] !== $book->currency) {
+                    throw ValidationException::withMessages(['currency' => 'The currency cannot be changed after accounting activation.']);
+                }
+                $previousLogoPath = $branch->logo_path;
+                $logoPath = $this->storeBranchLogo($branch);
+                $branch->update([
+                    'name' => $validated['branchName'],
+                    'timezone' => $validated['timezone'],
+                    'currency' => $validated['currency'],
+                    'address' => $validated['branchAddress'] ?: null,
+                    'phone' => $validated['branchPhone'] ?: null,
+                    'email' => $validated['branchEmail'] ?: null,
+                    'facebook_url' => $validated['branchFacebookUrl'] ?: null,
+                    'instagram_url' => $validated['branchInstagramUrl'] ?: null,
+                    'tiktok_url' => $validated['branchTiktokUrl'] ?: null,
+                    'messenger_url' => $validated['branchMessengerUrl'] ?: null,
+                    'whatsapp_url' => $validated['branchWhatsappUrl'] ?: null,
+                    'viber_url' => $validated['branchViberUrl'] ?: null,
+                    'logo_path' => $logoPath ?? $branch->logo_path,
+                ]);
 
-            $branch->update([
-                'name' => $validated['branchName'],
-                'timezone' => $validated['timezone'],
-                'currency' => $validated['currency'],
-                'address' => $validated['branchAddress'] ?: null,
-                'phone' => $validated['branchPhone'] ?: null,
-                'email' => $validated['branchEmail'] ?: null,
-                'facebook_url' => $validated['branchFacebookUrl'] ?: null,
-                'instagram_url' => $validated['branchInstagramUrl'] ?: null,
-                'tiktok_url' => $validated['branchTiktokUrl'] ?: null,
-                'messenger_url' => $validated['branchMessengerUrl'] ?: null,
-                'whatsapp_url' => $validated['branchWhatsappUrl'] ?: null,
-                'viber_url' => $validated['branchViberUrl'] ?: null,
-                'logo_path' => $logoPath ?? $branch->logo_path,
-            ]);
+                return [$previousLogoPath, $logoPath];
+            });
 
             if ($logoPath !== null && $previousLogoPath !== null && ! Storage::disk('public')->delete($previousLogoPath)) {
                 report(new \RuntimeException('Unable to remove the previous branch logo.'));

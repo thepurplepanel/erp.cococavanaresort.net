@@ -234,6 +234,36 @@
             </div>
         @endcanany
 
+        @can('accounting.view')
+            <div role="group" aria-labelledby="sidebar-accounting-heading">
+                <h2 id="sidebar-accounting-heading" class="m-0 px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--side-muted)]">Accounting</h2>
+                <div class="space-y-1">
+                    <details class="group" @if (request()->routeIs('accounting*')) open @endif>
+                        <summary
+                            @class([
+                                'flex w-full cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-[var(--side-ink)] transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand [&::-webkit-details-marker]:hidden',
+                                'bg-white/10 text-white' => request()->routeIs('accounting*'),
+                            ])
+                        >
+                            <span class="flex min-w-0 items-center gap-3">
+                                <x-panel.icon name="accounting" class="size-5 shrink-0" />
+                                <span>Accounting</span>
+                            </span>
+                            <x-panel.icon name="chevron-down" class="size-4 shrink-0 transition-transform group-open:rotate-180" stroke-width="1.8" />
+                        </summary>
+                        <div class="ml-4 mt-1 flex flex-col gap-1 border-l border-white/10 pl-2">
+                            <a href="{{ route('accounting') }}" @class(['active' => request()->routeIs('accounting', 'accounting.accounts.*')]) @if (request()->routeIs('accounting', 'accounting.accounts.*')) aria-current="page" @endif><span>Accounts and setup</span></a>
+                            <a href="{{ route('accounting.journal') }}" @class(['active' => request()->routeIs('accounting.journal')]) @if (request()->routeIs('accounting.journal')) aria-current="page" @endif><span>Journal entries</span></a>
+                            <a href="{{ route('accounting.approvals') }}" @class(['active' => request()->routeIs('accounting.approvals')]) @if (request()->routeIs('accounting.approvals')) aria-current="page" @endif><span>Journal approvals</span></a>
+                            <a href="{{ route('accounting.reconciliation') }}" @class(['active' => request()->routeIs('accounting.reconciliation')]) @if (request()->routeIs('accounting.reconciliation')) aria-current="page" @endif><span>Reconciliation</span></a>
+                            <a href="{{ route('accounting.statements') }}" @class(['active' => request()->routeIs('accounting.statements', 'accounting.print', 'accounting.export')]) @if (request()->routeIs('accounting.statements', 'accounting.print', 'accounting.export')) aria-current="page" @endif><span>Financial statements</span></a>
+                            <a href="{{ route('accounting.periods') }}" @class(['active' => request()->routeIs('accounting.periods')]) @if (request()->routeIs('accounting.periods')) aria-current="page" @endif><span>Periods and activity</span></a>
+                        </div>
+                    </details>
+                </div>
+            </div>
+        @endcan
+
         @canany(['reports.operations', 'reports.finance'])
             <div role="group" aria-labelledby="sidebar-reports-heading">
                 <h2 id="sidebar-reports-heading" class="m-0 px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--side-muted)]">Reporting</h2>
@@ -305,9 +335,9 @@
                     href="{{ route('account') }}"
                     @class([
                         'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition hover:bg-app focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
-                        'bg-brand-soft text-brand' => request()->routeIs('account*'),
+                        'bg-brand-soft text-brand' => request()->routeIs('account', 'account.*'),
                     ])
-                    @if (request()->routeIs('account*')) aria-current="page" @endif
+                    @if (request()->routeIs('account', 'account.*')) aria-current="page" @endif
                 >
                     <x-panel.icon name="account" class="size-4 shrink-0" stroke-width="1.8" />
                     Account settings

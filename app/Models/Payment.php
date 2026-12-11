@@ -25,6 +25,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'voided_by',
     'void_reason',
     'created_by',
+    'accounting_account_id',
 ])]
 class Payment extends Model
 {

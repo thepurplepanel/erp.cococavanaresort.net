@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AccountingReportController;
 use App\Http\Controllers\BillingDocumentController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\ReservationDocumentController;
@@ -90,6 +91,16 @@ Route::middleware(['auth', SetCurrentBranch::class])->group(function () {
     Route::livewire('/reports', 'pages::reports')->name('reports');
     Route::get('/reports/export', [ReportController::class, 'export'])->name('reports.export');
     Route::get('/reports/print', [ReportController::class, 'print'])->name('reports.print');
+    Route::livewire('/accounting', 'pages::accounting')->middleware('can:accounting.view')->name('accounting');
+    Route::livewire('/accounting/accounts/create', 'pages::accounting.form')->middleware(['can:accounting.view', 'can:accounting.manage'])->name('accounting.accounts.create');
+    Route::livewire('/accounting/accounts/{account}/edit', 'pages::accounting.form')->whereNumber('account')->middleware(['can:accounting.view', 'can:accounting.manage'])->name('accounting.accounts.edit');
+    Route::livewire('/accounting/journal', 'pages::accounting')->middleware('can:accounting.view')->name('accounting.journal');
+    Route::livewire('/accounting/approvals', 'pages::accounting')->middleware('can:accounting.view')->name('accounting.approvals');
+    Route::livewire('/accounting/reconciliation', 'pages::accounting')->middleware('can:accounting.view')->name('accounting.reconciliation');
+    Route::livewire('/accounting/statements', 'pages::accounting')->middleware('can:accounting.view')->name('accounting.statements');
+    Route::livewire('/accounting/periods', 'pages::accounting')->middleware('can:accounting.view')->name('accounting.periods');
+    Route::get('/accounting/export', [AccountingReportController::class, 'export'])->middleware('can:accounting.view')->name('accounting.export');
+    Route::get('/accounting/print', [AccountingReportController::class, 'print'])->middleware('can:accounting.view')->name('accounting.print');
     Route::livewire('/team/create', 'pages::team.form')->middleware('can:users.manage')->name('team.create');
     Route::livewire('/team/{member}/edit', 'pages::team.form')->middleware('can:users.manage')->name('team.edit');
     Route::livewire('/team', 'pages::team.index')->middleware('can:users.view')->name('team');
