@@ -234,6 +234,18 @@
             </div>
         @endcanany
 
+        @canany(['reports.operations', 'reports.finance'])
+            <div role="group" aria-labelledby="sidebar-reports-heading">
+                <h2 id="sidebar-reports-heading" class="m-0 px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--side-muted)]">Reporting</h2>
+                <div class="space-y-1">
+                    <a href="{{ route('reports') }}" @class(['active' => request()->routeIs('reports*')]) @if (request()->routeIs('reports*')) aria-current="page" @endif>
+                        <x-panel.icon name="activity" class="size-5" />
+                        <span>Reports</span>
+                    </a>
+                </div>
+            </div>
+        @endcanany
+
         @canany(['users.view', 'roles.view', 'settings.view'])
             <div role="group" aria-labelledby="sidebar-administration-heading">
                 <h2 id="sidebar-administration-heading" class="m-0 px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--side-muted)]">Administration</h2>

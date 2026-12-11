@@ -18,6 +18,7 @@ class NightAuditService
 {
     public function __construct(
         private readonly FolioService $folioService,
+        private readonly ReportSnapshotService $reportSnapshotService,
     ) {}
 
     public function run(Branch $branch, CarbonImmutable $businessDate, ?User $actor): NightAudit
@@ -84,6 +85,8 @@ class NightAuditService
 
                     $this->folioService->postRoomNightCharge($lockedBranch, $folio, $roomNight, 'night_audit');
                 }
+
+                $this->reportSnapshotService->capture($lockedBranch, $businessDate);
 
                 $audit->forceFill([
                     'status' => NightAuditStatus::Completed,

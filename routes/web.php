@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\BillingDocumentController;
+use App\Http\Controllers\ReportController;
 use App\Http\Controllers\ReservationDocumentController;
 use App\Http\Middleware\SetCurrentBranch;
 use App\Models\Message;
@@ -86,6 +87,9 @@ Route::middleware(['auth', SetCurrentBranch::class])->group(function () {
     Route::livewire('/billing/payment-methods', 'pages::billing.payment-methods.index')->middleware('can:billing.manage')->name('billing.payment-methods');
     Route::livewire('/billing', 'pages::billing.index')->middleware('can:billing.view')->name('billing');
     Route::livewire('/night-audits', 'pages::night-audits.index')->middleware('can:night-audits.view')->name('night-audits');
+    Route::livewire('/reports', 'pages::reports')->name('reports');
+    Route::get('/reports/export', [ReportController::class, 'export'])->name('reports.export');
+    Route::get('/reports/print', [ReportController::class, 'print'])->name('reports.print');
     Route::livewire('/team/create', 'pages::team.form')->middleware('can:users.manage')->name('team.create');
     Route::livewire('/team/{member}/edit', 'pages::team.form')->middleware('can:users.manage')->name('team.edit');
     Route::livewire('/team', 'pages::team.index')->middleware('can:users.view')->name('team');
