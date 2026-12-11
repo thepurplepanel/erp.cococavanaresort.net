@@ -222,7 +222,6 @@ new #[Layout('layouts.app')] class extends Component
 
 <div class="mx-auto flex w-full max-w-4xl flex-col gap-6">
     <section class="flex flex-col gap-2">
-        <p class="text-xs font-semibold tracking-[0.16em] text-brand">PHASE 1 · ACCESS</p>
         <h2 class="text-2xl font-semibold tracking-tight text-ink">{{ $roleId ? 'Edit role permissions' : 'Create a role' }}</h2>
         <p class="text-sm leading-6 text-muted">Role permissions apply to {{ $branchName }} only.</p>
     </section>
@@ -277,7 +276,7 @@ new #[Layout('layouts.app')] class extends Component
                             @endforeach
                         </div>
                     @else
-                        <p class="text-sm text-muted">No permission definitions are available. Run the Phase 1 permission seeder first.</p>
+                        <p class="text-sm text-muted">No permission definitions are available. Run the permission seeder first.</p>
                     @endif
                     @error('selectedPermissionIds.*') <p class="phase1-error">{{ $message }}</p> @enderror
                 </fieldset>

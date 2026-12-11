@@ -66,7 +66,6 @@ new #[Layout('layouts.app')] class extends Component
 
 <div class="mx-auto flex w-full max-w-7xl flex-col gap-6">
     <section class="flex flex-col gap-2">
-        <p class="text-xs font-semibold tracking-[0.16em] text-brand">PHASE 2 · ROOMS AND RATES</p>
         <h2 class="text-2xl font-semibold tracking-tight text-ink">Rates and restrictions</h2>
         <p class="max-w-3xl text-sm leading-6 text-muted">Manage this branch’s rate configuration from dedicated lists and forms.</p>
     </section>

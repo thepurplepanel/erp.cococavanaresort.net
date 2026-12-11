@@ -20,6 +20,8 @@ new #[Layout('layouts.app')] class extends Component
 
     public string $discountType = 'percent';
 
+    public string $applicationScope = 'whole_stay';
+
     public string $discountValue = '10';
 
     public string $currency = 'PHP';
@@ -27,6 +29,8 @@ new #[Layout('layouts.app')] class extends Component
     public string $validFrom = '';
 
     public string $validTo = '';
+
+    public string $bookBy = '';
 
     public string $usageLimit = '';
 
@@ -64,11 +68,13 @@ new #[Layout('layouts.app')] class extends Component
         $this->promoRatePlanId = (string) $promoCode->rate_plan_id;
         $this->promoCode = $promoCode->code;
         $this->discountType = $promoCode->discount_type;
+        $this->applicationScope = $promoCode->application_scope;
         $this->discountValue = $promoCode->discount_type === 'fixed'
             ? MoneyAmount::fromMinorUnits($promoCode->discount_value)
             : (string) $promoCode->discount_value;
         $this->validFrom = $promoCode->valid_from->toDateString();
         $this->validTo = $promoCode->valid_to->toDateString();
+        $this->bookBy = $promoCode->book_by?->toDateString() ?? '';
         $this->usageLimit = (string) ($promoCode->usage_limit ?? '');
         $this->isActive = $promoCode->is_active;
     }
@@ -102,9 +108,11 @@ new #[Layout('layouts.app')] class extends Component
             ],
             'promoCode' => ['required', 'string', 'max:50', 'regex:/^[A-Z0-9-]+$/', $codeRule],
             'discountType' => ['required', Rule::in(['percent', 'fixed'])],
+            'applicationScope' => ['required', Rule::in(['whole_stay', 'matching_nights'])],
             'discountValue' => $discountValueRules,
             'validFrom' => ['required', 'date'],
             'validTo' => ['required', 'date', 'after_or_equal:validFrom'],
+            'bookBy' => ['nullable', 'date'],
             'usageLimit' => ['nullable', 'integer', 'min:1', 'max:4294967295'],
             'isActive' => ['required', 'boolean'],
         ]);
@@ -119,11 +127,13 @@ new #[Layout('layouts.app')] class extends Component
             'rate_plan_id' => $validated['promoRatePlanId'],
             'code' => $validated['promoCode'],
             'discount_type' => $validated['discountType'],
+            'application_scope' => $validated['applicationScope'],
             'discount_value' => $validated['discountType'] === 'fixed'
                 ? MoneyAmount::toMinorUnits($validated['discountValue'])
                 : (int) $validated['discountValue'],
             'valid_from' => $validated['validFrom'],
             'valid_to' => $validated['validTo'],
+            'book_by' => $validated['bookBy'] ?: null,
             'usage_limit' => $validated['usageLimit'] ?: null,
             'is_active' => $validated['isActive'],
         ];
@@ -160,7 +170,6 @@ new #[Layout('layouts.app')] class extends Component
 
 <div class="mx-auto flex w-full max-w-3xl flex-col gap-6">
     <section class="flex flex-col gap-2">
-        <p class="text-xs font-semibold tracking-[0.16em] text-brand">PHASE 2 · ROOMS AND RATES</p>
         <h2 class="text-2xl font-semibold tracking-tight text-ink">{{ $promoCodeId ? 'Edit promotion' : 'Add promotion' }}</h2>
         <p class="text-sm leading-6 text-muted">Configure the plan, discount, active period, and optional usage limit.</p>
     </section>
@@ -198,6 +207,15 @@ new #[Layout('layouts.app')] class extends Component
                 @error('discountValue') <p class="phase1-error">{{ $message }}</p> @enderror
             </div>
             <div class="flex flex-col gap-2">
+                <label class="phase1-label" for="promo-scope">Discount applies to</label>
+                <select id="promo-scope" class="phase1-input" wire:model="applicationScope">
+                    <option value="whole_stay">Whole reservation (existing behavior)</option>
+                    <option value="matching_nights">Only stay dates within the valid period</option>
+                </select>
+                <p class="text-sm text-muted">For matching dates, a fixed discount applies per room per matching night or day; percentage discounts apply to each matching date.</p>
+                @error('applicationScope') <p class="phase1-error">{{ $message }}</p> @enderror
+            </div>
+            <div class="flex flex-col gap-2">
                 <label class="phase1-label" for="usage-limit">Usage limit (optional)</label>
                 <input id="usage-limit" class="phase1-input" type="number" min="1" wire:model="usageLimit">
                 @error('usageLimit') <p class="phase1-error">{{ $message }}</p> @enderror
@@ -211,6 +229,11 @@ new #[Layout('layouts.app')] class extends Component
                 <label class="phase1-label" for="promo-valid-to">Valid to</label>
                 <input id="promo-valid-to" class="phase1-input" type="date" wire:model="validTo" required>
                 @error('validTo') <p class="phase1-error">{{ $message }}</p> @enderror
+            </div>
+            <div class="flex flex-col gap-2">
+                <label class="phase1-label" for="promo-book-by">Book by (optional)</label>
+                <input id="promo-book-by" class="phase1-input" type="date" wire:model="bookBy">
+                @error('bookBy') <p class="phase1-error">{{ $message }}</p> @enderror
             </div>
             <label class="flex items-center gap-2 text-sm text-ink sm:col-span-2">
                 <input type="checkbox" wire:model="isActive">

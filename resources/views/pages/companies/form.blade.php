@@ -109,7 +109,6 @@ new #[Layout('layouts.app'), Title('Company profile')] class extends Component
 
 <div class="mx-auto flex w-full max-w-4xl flex-col gap-6">
     <section class="flex flex-col gap-2">
-        <p class="text-xs font-semibold tracking-[0.16em] text-brand">PHASE 3 · COMPANIES</p>
         <h2 class="text-2xl font-semibold tracking-tight text-ink">{{ $companyId === null ? 'Add company' : 'Edit company' }}</h2>
         <p class="text-sm leading-6 text-muted">Company records are shared across branches in this organization.</p>
     </section>

@@ -125,7 +125,6 @@ new #[Layout('layouts.app'), Title('Guest profile')] class extends Component
 
 <div class="mx-auto flex w-full max-w-4xl flex-col gap-6">
     <section class="flex flex-col gap-2">
-        <p class="text-xs font-semibold tracking-[0.16em] text-brand">PHASE 3 · GUESTS</p>
         <h2 class="text-2xl font-semibold tracking-tight text-ink">{{ $guestId === null ? 'Add guest' : 'Edit guest' }}</h2>
         <p class="text-sm leading-6 text-muted">Guest records are organization-wide and available to every assigned branch.</p>
     </section>

@@ -180,6 +180,11 @@
                                 <a href="{{ route('reservations.availability') }}" @class(['active' => request()->routeIs('reservations.availability')]) @if (request()->routeIs('reservations.availability')) aria-current="page" @endif>
                                     <span>Availability</span>
                                 </a>
+                                @can('reservations.manage')
+                                    <a href="{{ route('reservations.quotations') }}" @class(['active' => request()->routeIs('reservations.quotations*')]) @if (request()->routeIs('reservations.quotations*')) aria-current="page" @endif>
+                                        <span>Quotations</span>
+                                    </a>
+                                @endcan
                             </div>
                         </details>
                     @endcan

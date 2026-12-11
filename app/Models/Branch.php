@@ -103,6 +103,11 @@ class Branch extends Model
         return $this->hasMany(Reservation::class);
     }
 
+    public function quotations(): HasMany
+    {
+        return $this->hasMany(Quotation::class);
+    }
+
     public function reservationRooms(): HasMany
     {
         return $this->hasMany(ReservationRoom::class);

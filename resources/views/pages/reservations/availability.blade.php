@@ -144,7 +144,6 @@ new #[Layout('layouts.app'), Title('Room availability')] class extends Component
 <div class="mx-auto flex w-full max-w-7xl flex-col gap-6">
     <section class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div class="flex flex-col gap-2">
-            <p class="text-xs font-semibold tracking-[0.16em] text-brand">PHASE 3 · AVAILABILITY</p>
             <h2 class="text-2xl font-semibold tracking-tight text-ink">Room availability</h2>
             <p class="text-sm leading-6 text-muted">Check AM and PM periods, and manage manual availability blocks for the active branch.</p>
         </div>
@@ -167,22 +166,41 @@ new #[Layout('layouts.app'), Title('Room availability')] class extends Component
             <p class="text-sm text-muted">Reserved periods cannot be changed here. Manual blocks may be toggled by users with reservation management access.</p>
         </div>
 
+        <div class="flex flex-wrap gap-3 text-xs font-semibold" aria-label="Availability color legend">
+            <span class="text-brand">Available</span>
+            <span class="text-blue-500" style="color: light-dark(#1d4ed8, #93c5fd)">Reserved</span>
+            <span class="text-danger">Blocked</span>
+            <span class="text-day">Out of order</span>
+            <span class="text-muted">Inactive</span>
+        </div>
+
         <div class="flex flex-col gap-3">
             @forelse ($availability as $room)
                 <article wire:key="availability-room-{{ $room['id'] }}" class="rounded-xl border border-border bg-app p-4">
                     <div class="mb-4 flex flex-wrap items-baseline justify-between gap-2">
                         <h4 class="font-semibold text-ink">Room {{ $room['number'] }} <span class="font-normal text-muted">· {{ $room['name'] }}</span></h4>
-                        <span class="text-xs capitalize text-muted">{{ str_replace('_', ' ', $room['room_status']) }}</span>
+                        <span class="text-xs capitalize text-muted">{{ $room['active'] ? str_replace('_', ' ', $room['room_status']) : 'Inactive' }}</span>
                     </div>
                     <div class="grid gap-3 sm:grid-cols-2">
                         @foreach (['am' => 'Morning', 'pm' => 'Afternoon'] as $period => $label)
                             @php($periodInfo = $room[$period])
                             @php($isAvailable = $room['active'] && $room['room_status'] === 'available' && $periodInfo['status'] === 'available')
-                            <div class="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div class="flex flex-col gap-3 rounded-lg border border-border p-3 sm:flex-row sm:items-center sm:justify-between">
                                 <div>
                                     <p class="text-sm font-semibold text-ink">{{ $label }} ({{ strtoupper($period) }})</p>
-                                    <p class="text-xs capitalize text-muted">
-                                        {{ str_replace('_', ' ', $periodInfo['status']) }}
+                                    <p class="text-xs text-muted">
+                                        <span
+                                            @class([
+                                                'font-semibold capitalize',
+                                                'text-brand' => $periodInfo['status'] === 'available',
+                                                'text-blue-500' => $periodInfo['status'] === 'reserved',
+                                                'text-danger' => $periodInfo['status'] === 'blocked',
+                                                'text-day' => $periodInfo['status'] === 'out_of_order',
+                                                'text-muted' => $periodInfo['status'] === 'inactive',
+                                            ])
+                                            @if ($periodInfo['status'] === 'reserved') style="color: light-dark(#1d4ed8, #93c5fd)" @endif
+                                            data-status="{{ $periodInfo['status'] }}"
+                                        >{{ str_replace('_', ' ', $periodInfo['status']) }}</span>
                                         @if ($periodInfo['label'])
                                             · {{ $periodInfo['label'] }}
                                         @endif

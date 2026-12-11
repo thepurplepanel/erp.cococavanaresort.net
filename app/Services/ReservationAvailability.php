@@ -9,11 +9,133 @@ use App\Models\Rate;
 use App\Models\RatePlan;
 use App\Models\RateRestriction;
 use App\Models\Room;
+use App\Models\RoomBlock;
 use Carbon\CarbonImmutable;
 use Illuminate\Validation\ValidationException;
 
 class ReservationAvailability
 {
+    /**
+     * @return array<int, array{room_id: int, room: string, check_in: string, check_out: string}>
+     */
+    public function suggestTransfers(
+        Branch $branch,
+        CarbonImmutable $checkIn,
+        CarbonImmutable $checkOut,
+        int $adults,
+        int $children,
+        int $infants,
+    ): array {
+        $rooms = $branch->rooms()
+            ->where('is_active', true)
+            ->where('status', 'available')
+            ->whereIn('stay_types', ['night', 'both'])
+            ->where('max_adults', '>=', $adults)
+            ->where('max_children', '>=', $children)
+            ->where('max_occupancy', '>=', $adults + $children + $infants)
+            ->orderBy('number')->orderBy('id')->get(['id', 'number', 'name']);
+        $blocked = $this->blockedPeriodsByRoom($branch, ReservationStayType::Night, $checkIn, $checkOut);
+        $blocked = array_map(fn (array $periods): array => array_fill_keys($periods, true), $blocked);
+        $states = [];
+
+        for ($date = $checkIn; $date->lessThan($checkOut); $date = $date->addDay()) {
+            $best = null;
+            foreach ($states as $state) {
+                if ($best === null || $state['transfers'] < $best['transfers']) {
+                    $best = $state;
+                }
+            }
+            $next = [];
+            foreach ($rooms as $room) {
+                $conflict = false;
+                foreach ($this->blockSlots(ReservationStayType::Night, $date, $date->addDay()) as $slot) {
+                    if (isset($blocked[$room->id][$slot['date']->toDateString().' '.strtoupper($slot['period']->value)])) {
+                        $conflict = true;
+                        break;
+                    }
+                }
+                if ($conflict) {
+                    continue;
+                }
+                if ($date->equalTo($checkIn)) {
+                    $next[$room->id] = [
+                        'room_id' => $room->id,
+                        'transfers' => 0,
+                        'segments' => [[
+                            'room_id' => $room->id, 'room' => $room->number.' - '.$room->name,
+                            'check_in' => $date->toDateString(), 'check_out' => $date->addDay()->toDateString(),
+                        ]],
+                    ];
+
+                    continue;
+                }
+                $candidate = $states[$room->id] ?? null;
+                if ($candidate !== null) {
+                    $last = count($candidate['segments']) - 1;
+                    $candidate['segments'][$last]['check_out'] = $date->addDay()->toDateString();
+                }
+                if ($best !== null && $best['room_id'] !== $room->id && $best['transfers'] < 3
+                    && ($candidate === null || $candidate['transfers'] > $best['transfers'] + 1)) {
+                    $candidate = $best;
+                    $candidate['room_id'] = $room->id;
+                    $candidate['transfers']++;
+                    $candidate['segments'][] = [
+                        'room_id' => $room->id, 'room' => $room->number.' - '.$room->name,
+                        'check_in' => $date->toDateString(), 'check_out' => $date->addDay()->toDateString(),
+                    ];
+                }
+                if ($candidate !== null) {
+                    $next[$room->id] = $candidate;
+                }
+            }
+            $states = $next;
+            if ($states === []) {
+                return [];
+            }
+        }
+
+        $best = null;
+        foreach ($states as $state) {
+            if ($best === null || $state['transfers'] < $best['transfers']) {
+                $best = $state;
+            }
+        }
+
+        return $best['segments'] ?? [];
+    }
+
+    /**
+     * @return array<int, array<int, string>>
+     */
+    public function blockedPeriodsByRoom(
+        Branch $branch,
+        ReservationStayType $stayType,
+        CarbonImmutable $checkIn,
+        CarbonImmutable $checkOut,
+        ?int $exceptReservationId = null,
+    ): array {
+        $slots = collect($this->blockSlots($stayType, $checkIn, $checkOut))
+            ->mapWithKeys(fn (array $slot): array => [
+                $slot['date']->toDateString().'-'.$slot['period']->value => true,
+            ]);
+
+        return $branch->roomBlocks()
+            ->whereDate('block_date', '>=', $checkIn->toDateString())
+            ->whereDate('block_date', '<=', $checkOut->toDateString())
+            ->when($exceptReservationId !== null, function ($query) use ($exceptReservationId): void {
+                $query->whereDoesntHave('reservationRoom', fn ($query) => $query->where('reservation_id', $exceptReservationId));
+            })
+            ->get(['room_id', 'block_date', 'period'])
+            ->filter(fn (RoomBlock $block): bool => $slots->has($block->block_date->toDateString().'-'.$block->period->value))
+            ->groupBy('room_id')
+            ->map(fn ($blocks): array => $blocks
+                ->map(fn (RoomBlock $block): string => $block->block_date->toDateString().' '.strtoupper($block->period->value))
+                ->sort()
+                ->values()
+                ->all())
+            ->all();
+    }
+
     /**
      * @return array<int, array{date: CarbonImmutable, period: RoomBlockPeriod}>
      */

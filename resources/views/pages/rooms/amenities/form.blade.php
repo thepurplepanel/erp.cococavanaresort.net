@@ -82,7 +82,6 @@ new class extends Component
 
 <div class="mx-auto flex w-full max-w-3xl flex-col gap-6">
     <section class="flex flex-col gap-2">
-        <p class="text-xs font-semibold tracking-[0.16em] text-brand">PHASE 2 · ROOMS AND RATES</p>
         <h2 class="text-2xl font-semibold tracking-tight text-ink">{{ $amenityId ? 'Edit amenity' : 'Add amenity' }}</h2>
         <p class="text-sm leading-6 text-muted">Maintain this branch’s amenity list for room assignments.</p>
     </section>

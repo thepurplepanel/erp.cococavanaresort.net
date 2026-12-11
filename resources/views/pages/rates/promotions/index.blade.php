@@ -30,7 +30,7 @@ new #[Layout('layouts.app')] class extends Component
             ->with('ratePlan:id,name')
             ->orderByDesc('created_at')
             ->limit(100)
-            ->get(['id', 'rate_plan_id', 'code', 'discount_type', 'discount_value', 'valid_from', 'valid_to', 'usage_limit', 'used_count', 'is_active'])
+            ->get(['id', 'rate_plan_id', 'code', 'discount_type', 'discount_value', 'application_scope', 'book_by', 'valid_from', 'valid_to', 'usage_limit', 'used_count', 'is_active'])
             ->map(fn (PromoCode $promoCode): array => [
                 'id' => $promoCode->id,
                 'code' => $promoCode->code,
@@ -38,6 +38,8 @@ new #[Layout('layouts.app')] class extends Component
                 'discount_display' => $promoCode->discount_type === 'fixed'
                     ? $branch->currency.' '.number_format($promoCode->discount_value / 100, 2)
                     : $promoCode->discount_value.'%',
+                'application_scope' => $promoCode->application_scope,
+                'book_by' => $promoCode->book_by?->toDateString(),
                 'valid_from' => $promoCode->valid_from->toDateString(),
                 'valid_to' => $promoCode->valid_to->toDateString(),
                 'usage_limit' => $promoCode->usage_limit,
@@ -52,7 +54,6 @@ new #[Layout('layouts.app')] class extends Component
 <div class="mx-auto flex w-full max-w-7xl flex-col gap-6">
     <section class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div class="flex flex-col gap-2">
-            <p class="text-xs font-semibold tracking-[0.16em] text-brand">PHASE 2 · ROOMS AND RATES</p>
             <h2 class="text-2xl font-semibold tracking-tight text-ink">Promotions</h2>
             <p class="text-sm leading-6 text-muted">Create and manage discount codes for this branch’s rate plans.</p>
         </div>
@@ -83,6 +84,8 @@ new #[Layout('layouts.app')] class extends Component
                     </div>
                     <p class="text-sm text-muted">
                         {{ $promoCode['valid_from'] }} to {{ $promoCode['valid_to'] }}
+                        · {{ $promoCode['application_scope'] === 'matching_nights' ? 'Matching stay dates' : 'Whole reservation' }}
+                        @if ($promoCode['book_by']) · Book by {{ $promoCode['book_by'] }} @endif
                         · {{ $promoCode['used_count'] }} used{{ $promoCode['usage_limit'] ? ' / '.$promoCode['usage_limit'] : '' }}
                         · {{ $promoCode['is_active'] ? 'Active' : 'Inactive' }}
                     </p>

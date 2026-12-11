@@ -6,12 +6,21 @@ use App\Enums\PaymentStatus;
 use App\Enums\PaymentType;
 use App\Enums\ReservationStatus;
 use App\Models\Branch;
+use App\Models\Quotation;
 use App\Models\Reservation;
 use App\Models\User;
 use Illuminate\View\View;
 
 class ReservationDocumentController extends Controller
 {
+    public function quotation(Quotation $quotation): View
+    {
+        $branch = $this->currentBranch();
+        $quotation = $branch->quotations()->findOrFail($quotation->getKey());
+
+        return view('pages.reservations.documents.quotation', compact('branch', 'quotation'));
+    }
+
     public function confirmation(Reservation $reservation): View
     {
         $branch = $this->currentBranch();

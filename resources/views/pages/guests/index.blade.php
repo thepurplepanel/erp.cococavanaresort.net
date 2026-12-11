@@ -67,7 +67,6 @@ new #[Layout('layouts.app'), Title('Guests')] class extends Component
 <div class="mx-auto flex w-full max-w-7xl flex-col gap-6">
     <section class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div class="flex flex-col gap-2">
-            <p class="text-xs font-semibold tracking-[0.16em] text-brand">PHASE 3 · RESERVATIONS</p>
             <h2 class="text-2xl font-semibold tracking-tight text-ink">Guests</h2>
             <p class="text-sm leading-6 text-muted">Guest profiles are shared across branches in this organization.</p>
         </div>

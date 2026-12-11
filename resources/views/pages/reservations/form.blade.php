@@ -11,16 +11,21 @@ use App\Models\Reservation;
 use App\Models\Room;
 use App\Models\User;
 use App\Services\MoneyAmount;
+use App\Services\ReservationAvailability;
 use App\Services\ReservationBookingService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Component;
 
 new #[Layout('layouts.app'), Title('New reservation')] class extends Component
 {
+    #[Locked]
     public ?int $reservationId = null;
 
     public ?int $folioId = null;
@@ -40,6 +45,9 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
     public string $checkOut = '';
 
     public string $depositRequired = '0.00';
+
+    #[Locked]
+    public bool $depositManuallyEdited = false;
 
     public string $specialRequests = '';
 
@@ -63,9 +71,30 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
     public array $companies = [];
 
     /**
-     * @var array<int, array{id: int, name: string, number: string, stay_types: string}>
+     * @var array<int, array{id: int, name: string, number: string, stay_types: string, status: string, max_occupancy: int, base_rate: int}>
      */
     public array $rooms = [];
+
+    /** @var array<int, array<int, string>> */
+    #[Locked]
+    public array $blockedPeriods = [];
+
+    /** @var array<int, array<int, string>> */
+    #[Locked]
+    public array $availableStayDates = [];
+
+    #[Locked]
+    public bool $availabilityKnown = false;
+
+    #[Locked]
+    public string $calendarMonth = '';
+
+    #[Locked]
+    public bool $calendarAwaitingCheckout = false;
+
+    /** @var array<int, array{date: string, day: int, current_month: bool, disabled: bool}> */
+    #[Locked]
+    public array $calendarDays = [];
 
     /**
      * @var array<int, array{id: int, name: string, code: string}>
@@ -76,6 +105,9 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
      * @var array<int, array{id: int, code: string, rate_plan_id: int}>
      */
     public array $promoCodes = [];
+
+    /** @var array<int, array{value: string, label: string}> */
+    public array $sourceOptions = [];
 
     public function mount(?Reservation $reservation = null): void
     {
@@ -101,6 +133,7 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
             $this->checkIn = $reservation->check_in->toDateString();
             $this->checkOut = $reservation->check_out->toDateString();
             $this->depositRequired = MoneyAmount::fromMinorUnits($reservation->deposit_required);
+            $this->depositManuallyEdited = true;
             $this->specialRequests = $reservation->special_requests ?? '';
             $this->folioId = $branch->folios()->where('reservation_id', $reservation->getKey())->value('id');
             $this->roomSelections = $reservation->rooms
@@ -120,6 +153,12 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
 
         $existingRoomIds = $reservation?->rooms->pluck('room_id')->all() ?? [];
         $existingRatePlanIds = $reservation?->rooms->pluck('rate_plan_id')->all() ?? [];
+
+        $this->sourceOptions = collect(ReservationSource::cases())
+            ->filter(fn (ReservationSource $source): bool => $source->availableFor($branch) || $source === $reservation?->source)
+            ->map(fn (ReservationSource $source): array => ['value' => $source->value, 'label' => $source->label()])
+            ->values()
+            ->all();
 
         $this->guests = Guest::query()
             ->where('organization_id', $branch->organization_id)
@@ -152,12 +191,15 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                 }
             })
             ->orderBy('number')
-            ->get(['id', 'name', 'number', 'stay_types'])
+            ->get(['id', 'name', 'number', 'stay_types', 'status', 'max_occupancy', 'base_rate'])
             ->map(fn (Room $room): array => [
                 'id' => $room->id,
                 'name' => $room->name,
                 'number' => $room->number,
                 'stay_types' => $room->stay_types,
+                'status' => $room->status,
+                'max_occupancy' => $room->max_occupancy,
+                'base_rate' => $room->base_rate,
             ])
             ->all();
         $this->ratePlans = $branch->ratePlans()
@@ -198,28 +240,174 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                 'rate_plan_id' => $promoCode->rate_plan_id,
             ])
             ->all();
+        $this->calendarMonth = CarbonImmutable::parse($this->checkIn)->startOfMonth()->toDateString();
+        $this->loadCalendar();
+        $this->loadRoomAvailability();
     }
 
     public function updatedStayType(): void
     {
         if ($this->stayType === ReservationStayType::Day->value) {
             $this->checkOut = $this->checkIn;
-
-            return;
-        }
-
-        if ($this->checkOut <= $this->checkIn) {
+        } elseif ($this->checkIn !== '' && $this->checkOut <= $this->checkIn
+            && Validator::make(['date' => $this->checkIn], ['date' => ['date_format:Y-m-d']])->passes()) {
             $this->checkOut = CarbonImmutable::parse($this->checkIn)->addDay()->toDateString();
         }
+
+        $this->calendarAwaitingCheckout = false;
+        $this->updateSuggestedDeposit();
+        $this->loadRoomAvailability();
     }
 
     public function updatedCheckIn(): void
     {
         if ($this->stayType === ReservationStayType::Day->value) {
             $this->checkOut = $this->checkIn;
-        } elseif ($this->checkOut <= $this->checkIn) {
+        } elseif ($this->checkIn !== '' && $this->checkOut <= $this->checkIn
+            && Validator::make(['date' => $this->checkIn], ['date' => ['date_format:Y-m-d']])->passes()) {
             $this->checkOut = CarbonImmutable::parse($this->checkIn)->addDay()->toDateString();
         }
+
+        if (Validator::make(['date' => $this->checkIn], ['date' => ['required', 'date_format:Y-m-d']])->passes()) {
+            $this->calendarMonth = CarbonImmutable::parse($this->checkIn)->startOfMonth()->toDateString();
+            $this->loadCalendar();
+        }
+        $this->calendarAwaitingCheckout = false;
+        $this->updateSuggestedDeposit();
+        $this->loadRoomAvailability();
+    }
+
+    public function changeCalendarMonth(int $direction): void
+    {
+        $this->currentBranch($this->authorizedUser());
+        abort_unless(in_array($direction, [-1, 1], true), 422);
+        $month = CarbonImmutable::parse($this->calendarMonth)->addMonthsNoOverflow($direction);
+        abort_unless($month->year >= 1900 && $month->year <= 9998, 422);
+        $this->calendarMonth = $month->toDateString();
+        $this->loadCalendar();
+    }
+
+    public function selectCalendarDate(string $date): void
+    {
+        $this->currentBranch($this->authorizedUser());
+        $rules = ['required', 'date_format:Y-m-d'];
+        if ($this->reservationId === null) {
+            $rules[] = 'after_or_equal:today';
+        }
+        validator(['date' => $date], ['date' => $rules])->validate();
+
+        if ($this->stayType === ReservationStayType::Day->value) {
+            $this->checkIn = $date;
+            $this->checkOut = $date;
+            $this->calendarAwaitingCheckout = false;
+        } elseif ($this->calendarAwaitingCheckout && $date > $this->checkIn) {
+            $this->checkOut = $date;
+            $this->calendarAwaitingCheckout = false;
+        } else {
+            $this->checkIn = $date;
+            $this->checkOut = CarbonImmutable::parse($date)->addDay()->toDateString();
+            $this->calendarAwaitingCheckout = true;
+        }
+        $this->calendarMonth = CarbonImmutable::parse($date)->startOfMonth()->toDateString();
+        $this->loadCalendar();
+        $this->updateSuggestedDeposit();
+        $this->loadRoomAvailability();
+    }
+
+    private function loadCalendar(): void
+    {
+        $month = CarbonImmutable::parse($this->calendarMonth)->startOfMonth();
+        $first = $month->startOfWeek(\Carbon\CarbonInterface::MONDAY);
+        $this->calendarDays = [];
+        for ($offset = 0; $offset < 42; $offset++) {
+            $date = $first->addDays($offset);
+            $this->calendarDays[] = [
+                'date' => $date->toDateString(),
+                'day' => $date->day,
+                'current_month' => $date->month === $month->month,
+                'disabled' => $this->reservationId === null && $date->toDateString() < now()->toDateString(),
+            ];
+        }
+    }
+
+    public function updated(string $property): void
+    {
+        if (in_array($property, ['checkOut', 'promoCodeId'], true) || str_starts_with($property, 'roomSelections')) {
+            $this->updateSuggestedDeposit();
+        }
+
+        if ($property === 'checkOut') {
+            $this->loadRoomAvailability();
+        }
+    }
+
+    private function loadRoomAvailability(): void
+    {
+        $this->availabilityKnown = false;
+        $this->blockedPeriods = [];
+        $this->availableStayDates = [];
+
+        $validator = Validator::make([
+            'stayType' => $this->stayType,
+            'checkIn' => $this->checkIn,
+            'checkOut' => $this->checkOut,
+        ], [
+            'stayType' => ['required', Rule::enum(ReservationStayType::class)],
+            'checkIn' => ['required', 'date_format:Y-m-d'],
+            'checkOut' => ['required', 'date_format:Y-m-d', $this->stayType === 'day' ? 'same:checkIn' : 'after:checkIn'],
+        ]);
+
+        if ($validator->fails()) {
+            return;
+        }
+
+        $checkIn = CarbonImmutable::parse($this->checkIn)->startOfDay();
+        $checkOut = CarbonImmutable::parse($this->checkOut)->startOfDay();
+
+        if ($checkIn->diffInDays($checkOut) > 366) {
+            return;
+        }
+
+        $branch = $this->currentBranch($this->authorizedUser());
+        $availability = app(ReservationAvailability::class);
+        $stayType = ReservationStayType::from($this->stayType);
+        $this->blockedPeriods = $availability->blockedPeriodsByRoom(
+            $branch,
+            $stayType,
+            $checkIn,
+            $checkOut,
+            $this->reservationId,
+        );
+        foreach ($this->blockedPeriods as $roomId => $periods) {
+            $periodLookup = array_fill_keys($periods, true);
+            $dates = [];
+
+            for ($date = $checkIn; $date->lessThan($checkOut) || $this->stayType === 'day'; $date = $date->addDay()) {
+                $available = true;
+                foreach ($availability->blockSlots($stayType, $date, $date->addDay()) as $slot) {
+                    if (isset($periodLookup[$slot['date']->toDateString().' '.strtoupper($slot['period']->value)])) {
+                        $available = false;
+                        break;
+                    }
+                }
+
+                if ($available) {
+                    $dates[] = $date->toDateString();
+                }
+
+                if ($this->stayType === 'day') {
+                    break;
+                }
+            }
+
+            $this->availableStayDates[$roomId] = $dates;
+        }
+        $this->availabilityKnown = true;
+    }
+
+    public function updatingDepositRequired(): void
+    {
+        $this->depositManuallyEdited = true;
     }
 
     public function addRoom(): void
@@ -236,6 +424,7 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
             'children' => 0,
             'infants' => 0,
         ];
+        $this->updateSuggestedDeposit();
     }
 
     public function removeRoom(int $index): void
@@ -246,6 +435,75 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
 
         unset($this->roomSelections[$index]);
         $this->roomSelections = array_values($this->roomSelections);
+        $this->updateSuggestedDeposit();
+    }
+
+    private function updateSuggestedDeposit(): void
+    {
+        if ($this->depositManuallyEdited) {
+            return;
+        }
+
+        $this->depositRequired = '';
+        $this->resetErrorBag('rooms');
+        $rules = [
+            'stayType' => ['required', Rule::enum(ReservationStayType::class)],
+            'checkIn' => ['required', 'date_format:Y-m-d'],
+            'checkOut' => ['required', 'date_format:Y-m-d', $this->stayType === 'day' ? 'same:checkIn' : 'after:checkIn'],
+            'roomSelections.*.room_id' => ['required', 'integer'],
+            'roomSelections.*.rate_plan_id' => ['required', 'integer'],
+            'roomSelections.*.adults' => ['required', 'integer', 'min:1', 'max:255'],
+            'roomSelections.*.children' => ['required', 'integer', 'min:0', 'max:255'],
+        ];
+
+        if (Validator::make([
+            'stayType' => $this->stayType,
+            'checkIn' => $this->checkIn,
+            'checkOut' => $this->checkOut,
+            'roomSelections' => $this->roomSelections,
+        ], $rules)->fails()) {
+            return;
+        }
+
+        $branch = $this->currentBranch($this->authorizedUser());
+        $checkIn = CarbonImmutable::parse($this->checkIn)->startOfDay();
+        $checkOut = CarbonImmutable::parse($this->checkOut)->startOfDay();
+        $availability = app(ReservationAvailability::class);
+        $bookingService = app(ReservationBookingService::class);
+        $grossTotal = 0;
+        $preparedRooms = [];
+
+        try {
+            foreach ($this->roomSelections as $selection) {
+                $room = $branch->rooms()->findOrFail($selection['room_id']);
+                $ratePlan = $branch->ratePlans()->findOrFail($selection['rate_plan_id']);
+                $quote = $availability->quote(
+                    $branch,
+                    $room,
+                    $ratePlan,
+                    ReservationStayType::from($this->stayType),
+                    $checkIn,
+                    $checkOut,
+                    (int) $selection['adults'],
+                    (int) $selection['children'],
+                );
+                $preparedRooms[] = ['rate_plan' => $ratePlan, 'quote' => $quote];
+                $grossTotal += $quote['amount'];
+            }
+
+            $promoCode = $bookingService->resolvePromoCode(
+                $branch,
+                $this->promoCodeId === '' ? null : (int) $this->promoCodeId,
+                $preparedRooms,
+                $checkIn,
+                $checkOut,
+                lock: false,
+            );
+            $total = $grossTotal - $bookingService->applyPromotion($preparedRooms, $promoCode, $grossTotal);
+            $this->depositRequired = MoneyAmount::fromMinorUnits(intdiv($total, 2) + $total % 2);
+        } catch (ValidationException $exception) {
+            $this->addError('rooms', $exception->validator->errors()->first());
+        }
     }
 
     public function save(): void
@@ -327,7 +585,7 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
         if ($this->reservationId === null) {
             $reservation = $bookingService->create(
                 $branch,
-                $reservationData + ['status' => 'pending'],
+                $reservationData + ['status' => 'pending', 'auto_calculate_deposit' => ! $this->depositManuallyEdited],
                 $roomSelections,
                 $user,
             );
@@ -364,9 +622,9 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
 
 <div class="mx-auto flex w-full max-w-5xl flex-col gap-6">
     <section class="flex flex-col gap-2">
-        <p class="text-xs font-semibold tracking-[0.16em] text-brand">PHASE 3 · RESERVATIONS</p>
         <h2 class="text-2xl font-semibold tracking-tight text-ink">{{ $reservationId === null ? 'New reservation' : 'Edit reservation' }}</h2>
         <p class="text-sm leading-6 text-muted">Select a guest and one or more rooms. Availability is checked again when the reservation is saved.</p>
+        <a class="phase1-button phase1-button-secondary w-fit" href="{{ route('reservations.quotations') }}">Create or view quotations</a>
         @if ($folioId !== null)
             @can('billing.view')
                 <a class="phase1-button phase1-button-secondary mt-2 w-fit" href="{{ route('billing.folios.show', $folioId) }}">Open folio / record payment</a>
@@ -421,15 +679,15 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                     <div class="flex flex-col gap-2">
                         <label for="reservation-source" class="text-sm font-medium text-ink">Booking source</label>
                         <select id="reservation-source" class="phase1-input" wire:model="source" required>
-                            @foreach (ReservationSource::cases() as $sourceOption)
-                                <option value="{{ $sourceOption->value }}">{{ str_replace('_', ' ', ucfirst($sourceOption->value)) }}</option>
+                            @foreach ($sourceOptions as $sourceOption)
+                                <option value="{{ $sourceOption['value'] }}">{{ $sourceOption['label'] }}</option>
                             @endforeach
                         </select>
                         @error('source') <p class="text-sm text-danger">{{ $message }}</p> @enderror
                     </div>
                     <div class="flex flex-col gap-2">
                         <label for="reservation-promo" class="text-sm font-medium text-ink">Promotion (optional)</label>
-                        <select id="reservation-promo" class="phase1-input" wire:model="promoCodeId">
+                        <select id="reservation-promo" class="phase1-input" wire:model.live="promoCodeId">
                             <option value="">No promotion</option>
                             @foreach ($promoCodes as $promoCode)
                                 <option value="{{ $promoCode['id'] }}">{{ $promoCode['code'] }}</option>
@@ -463,8 +721,61 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                     @if ($stayType === 'night')
                         <div class="flex flex-col gap-2">
                             <label for="reservation-check-out" class="text-sm font-medium text-ink">Check-out</label>
-                            <input id="reservation-check-out" class="phase1-input" type="date" min="{{ $checkIn }}" wire:model="checkOut" required>
+                            <input id="reservation-check-out" class="phase1-input" type="date" min="{{ $checkIn }}" wire:model.live="checkOut" required>
                             @error('checkOut') <p class="text-sm text-danger">{{ $message }}</p> @enderror
+                        </div>
+                    @endif
+                </div>
+
+                <div class="max-w-md rounded-xl border border-border bg-app p-4">
+                    <div class="flex items-center justify-between gap-2">
+                        <button class="phase1-button phase1-button-secondary" type="button" wire:click="changeCalendarMonth(-1)" aria-label="Previous month">Previous</button>
+                        <h4 class="font-semibold text-ink">{{ \Carbon\CarbonImmutable::parse($calendarMonth)->format('F Y') }}</h4>
+                        <button class="phase1-button phase1-button-secondary" type="button" wire:click="changeCalendarMonth(1)" aria-label="Next month">Next</button>
+                    </div>
+                    <p class="mt-2 text-sm text-muted">{{ $stayType === 'day' ? 'Choose a stay date.' : ($calendarAwaitingCheckout ? 'Choose a later check-out date.' : 'Choose a check-in date, then a check-out date.') }}</p>
+                    <div class="mt-3 grid gap-1 text-center text-xs text-muted" style="grid-template-columns: repeat(7, minmax(0, 1fr));" aria-hidden="true">
+                        @foreach (['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as $weekday) <span>{{ $weekday }}</span> @endforeach
+                    </div>
+                    <div class="mt-1 grid gap-1" style="grid-template-columns: repeat(7, minmax(0, 1fr));" aria-label="Choose stay dates">
+                        @foreach ($calendarDays as $calendarDay)
+                            @php($inRange = $calendarDay['date'] >= $checkIn && $calendarDay['date'] <= $checkOut)
+                            <button wire:key="calendar-{{ $calendarDay['date'] }}" type="button"
+                                @class(['rounded-lg border border-border px-1 py-2 text-sm', 'bg-brand-soft font-semibold text-ink' => $inRange, 'text-muted' => ! $calendarDay['current_month'] || $calendarDay['disabled']])
+                                wire:click="selectCalendarDate('{{ $calendarDay['date'] }}')"
+                                aria-label="{{ $calendarDay['date'] }}" aria-pressed="{{ $calendarDay['date'] === $checkIn || $calendarDay['date'] === $checkOut ? 'true' : 'false' }}"
+                                @disabled($calendarDay['disabled'])>{{ $calendarDay['day'] }}</button>
+                        @endforeach
+                    </div>
+                </div>
+
+                <div class="rounded-xl border border-border bg-app p-4" aria-live="polite">
+                    <h4 class="font-semibold text-ink">Room availability for selected dates</h4>
+                    <p class="text-sm text-muted">Availability is checked again when saving. Rate restrictions and guest capacity are checked separately.</p>
+                    @if (! $availabilityKnown)
+                        <p class="mt-2 text-sm text-muted">Choose valid dates within a 366-day range to preview availability.</p>
+                    @else
+                        <div class="mt-3 grid gap-2 sm:grid-cols-2">
+                            @foreach ($rooms as $room)
+                                @if ($room['stay_types'] === 'both' || $room['stay_types'] === $stayType)
+                                    @php($periods = $blockedPeriods[$room['id']] ?? [])
+                                    <div wire:key="room-preview-{{ $room['id'] }}" class="rounded-lg border border-border p-3">
+                                        <p class="text-sm font-semibold text-ink">{{ $room['number'] }} · {{ $room['name'] }}</p>
+                                        <p class="text-xs text-muted">Maximum occupancy: {{ $room['max_occupancy'] }}</p>
+                                        <p class="text-xs text-muted">Base rate: {{ $currency }} {{ MoneyAmount::fromMinorUnits($room['base_rate']) }} per stay date; actual rates may differ.</p>
+                                        @if ($room['status'] !== 'available')
+                                            <p class="text-sm text-danger">Room status: {{ str_replace('_', ' ', $room['status']) }}</p>
+                                        @elseif ($periods === [])
+                                            <p class="text-sm text-ink">Available for the selected stay</p>
+                                        @else
+                                            <p class="text-sm text-danger">Unavailable: {{ implode(', ', $periods) }}</p>
+                                            @if (! empty($availableStayDates[$room['id']]))
+                                                <p class="text-sm text-muted">Available {{ $stayType === 'night' ? 'nights' : 'dates' }}: {{ implode(', ', array_slice($availableStayDates[$room['id']], 0, 10)) }}{{ count($availableStayDates[$room['id']]) > 10 ? '...' : '' }}</p>
+                                            @endif
+                                        @endif
+                                    </div>
+                                @endif
+                            @endforeach
                         </div>
                     @endif
                 </div>
@@ -484,11 +795,11 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                         <div class="grid gap-4 sm:grid-cols-2">
                             <div class="flex flex-col gap-2">
                                 <label for="reservation-room-{{ $index }}" class="text-sm font-medium text-ink">Room</label>
-                                <select id="reservation-room-{{ $index }}" class="phase1-input" wire:model="roomSelections.{{ $index }}.room_id" required>
+                                <select id="reservation-room-{{ $index }}" class="phase1-input" wire:model.live="roomSelections.{{ $index }}.room_id" required>
                                     <option value="">Choose a room</option>
                                     @foreach ($rooms as $room)
                                         @if ($room['stay_types'] === 'both' || $room['stay_types'] === $stayType)
-                                            <option value="{{ $room['id'] }}">{{ $room['number'] }} · {{ $room['name'] }}</option>
+                                            <option value="{{ $room['id'] }}" @disabled($availabilityKnown && ! empty($blockedPeriods[$room['id']]) && $roomSelection['room_id'] !== (string) $room['id'])>{{ $room['number'] }} · {{ $room['name'] }}{{ $availabilityKnown && ! empty($blockedPeriods[$room['id']]) ? ' · Unavailable' : '' }}</option>
                                         @endif
                                     @endforeach
                                 </select>
@@ -496,7 +807,7 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                             </div>
                             <div class="flex flex-col gap-2">
                                 <label for="reservation-rate-plan-{{ $index }}" class="text-sm font-medium text-ink">Rate plan</label>
-                                <select id="reservation-rate-plan-{{ $index }}" class="phase1-input" wire:model="roomSelections.{{ $index }}.rate_plan_id" required>
+                                <select id="reservation-rate-plan-{{ $index }}" class="phase1-input" wire:model.live="roomSelections.{{ $index }}.rate_plan_id" required>
                                     <option value="">Choose a rate plan</option>
                                     @foreach ($ratePlans as $ratePlan)
                                         <option value="{{ $ratePlan['id'] }}">{{ $ratePlan['name'] }} · {{ $ratePlan['code'] }}</option>
@@ -507,12 +818,12 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                             <div class="grid grid-cols-3 gap-3 sm:col-span-2">
                                 <div class="flex flex-col gap-2">
                                     <label for="reservation-adults-{{ $index }}" class="text-sm font-medium text-ink">Adults</label>
-                                    <input id="reservation-adults-{{ $index }}" class="phase1-input" type="number" min="1" wire:model="roomSelections.{{ $index }}.adults" required>
+                                    <input id="reservation-adults-{{ $index }}" class="phase1-input" type="number" min="1" wire:model.live.blur="roomSelections.{{ $index }}.adults" required>
                                     @error('roomSelections.'.$index.'.adults') <p class="text-sm text-danger">{{ $message }}</p> @enderror
                                 </div>
                                 <div class="flex flex-col gap-2">
                                     <label for="reservation-children-{{ $index }}" class="text-sm font-medium text-ink">Children</label>
-                                    <input id="reservation-children-{{ $index }}" class="phase1-input" type="number" min="0" wire:model="roomSelections.{{ $index }}.children" required>
+                                    <input id="reservation-children-{{ $index }}" class="phase1-input" type="number" min="0" wire:model.live.blur="roomSelections.{{ $index }}.children" required>
                                     @error('roomSelections.'.$index.'.children') <p class="text-sm text-danger">{{ $message }}</p> @enderror
                                 </div>
                                 <div class="flex flex-col gap-2">
@@ -543,6 +854,7 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                     <div class="flex flex-col gap-2">
                         <label for="reservation-deposit" class="text-sm font-medium text-ink">Deposit required ({{ $currency }})</label>
                         <input id="reservation-deposit" class="phase1-input" type="number" min="0" step="0.01" wire:model="depositRequired">
+                        <p class="text-sm text-muted">Defaults to 50% of the room total after discounts. You can enter a different amount.</p>
                         @error('depositRequired') <p class="text-sm text-danger">{{ $message }}</p> @enderror
                     </div>
                     <div class="flex flex-col gap-2 sm:col-span-2">

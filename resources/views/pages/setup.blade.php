@@ -160,7 +160,6 @@ new #[Layout('layouts.app')] class extends Component
     <section class="relative overflow-hidden rounded-3xl bg-sidebar p-6 text-white shadow-sm sm:p-8" aria-labelledby="setup-title">
         <div class="pointer-events-none absolute -right-12 -top-20 size-64 rounded-full bg-white/5 blur-3xl" aria-hidden="true"></div>
         <div class="relative flex flex-col gap-3">
-            <span class="w-fit rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-medium tracking-wide text-white/85">PHASE 1 · WORKSPACE FOUNDATION</span>
             <h2 id="setup-title" class="text-2xl font-semibold tracking-tight sm:text-3xl">Set up your resort workspace</h2>
             <p class="max-w-2xl text-sm leading-6 text-white/75 sm:text-base">
                 {{ config('app.name') }} keeps resort data, team membership, and access rules organized by branch.
@@ -241,7 +240,7 @@ new #[Layout('layouts.app')] class extends Component
 
                 <div class="flex flex-col gap-4 rounded-xl bg-brand-soft p-4 sm:flex-row sm:items-center sm:justify-between">
                     <p class="max-w-2xl text-sm leading-6 text-ink">
-                        This will create the organization, branch, branch membership, and an administrator role with the current Phase 1 permissions.
+                        This will create the organization, branch, branch membership, and an administrator role with the current permissions.
                     </p>
                     <button class="phase1-button phase1-button-primary shrink-0" type="submit" wire:loading.attr="disabled" wire:target="createWorkspace">
                         <span wire:loading.remove wire:target="createWorkspace">Create workspace</span>

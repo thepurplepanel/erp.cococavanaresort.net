@@ -35,6 +35,53 @@ class ReservationBookingService
     public function __construct(private readonly ReservationAvailability $availability) {}
 
     /**
+     * @param  array<int, array{room_id: int, rate_plan_id: int, stay_type: string, adults: int, children: int, infants: int}>  $roomSelections
+     * @return array<string, mixed>
+     */
+    public function previewQuotation(
+        Branch $branch,
+        array $roomSelections,
+        CarbonImmutable $checkIn,
+        CarbonImmutable $checkOut,
+        ?int $promoCodeId,
+        User $user,
+    ): array {
+        return DB::transaction(function () use ($branch, $roomSelections, $checkIn, $checkOut, $promoCodeId, $user): array {
+            $this->assertBranchMember($branch, $user);
+            $prepared = $this->prepareRoomSelections($branch, $roomSelections, $checkIn, $checkOut);
+            $rooms = $prepared['prepared_rooms'];
+            $promo = $this->resolvePromoCode($branch, $promoCodeId, $rooms, $checkIn, $checkOut, lock: false);
+            $discount = $this->applyPromotion($rooms, $promo, $prepared['gross_total']);
+            $total = $prepared['gross_total'] - $discount;
+
+            return [
+                'rooms' => array_map(static fn (array $room): array => [
+                    'room_id' => $room['room']->id,
+                    'name' => $room['room']->number.' - '.$room['room']->name,
+                    'rate_plan' => $room['rate_plan']->name,
+                    'stay_type' => $room['stay_type']->value,
+                    'adults' => $room['adults'],
+                    'children' => $room['children'],
+                    'infants' => $room['infants'],
+                    'extra_adults' => $room['quote']['extra_adults'],
+                    'extra_children' => $room['quote']['extra_children'],
+                    'extra_amount' => $room['quote']['extra_amount'],
+                    'total' => $room['discounted_amount'],
+                    'dates' => array_map(static fn (array $date, array $original): array => [
+                        'date' => $date['date']->toDateString(),
+                        'amount' => $date['amount'],
+                        'original' => $original['amount'],
+                    ], $room['discounted_stay_dates'], $room['quote']['stay_dates']),
+                ], $rooms),
+                'promo' => $promo?->code,
+                'discount' => $discount,
+                'total' => $total,
+                'deposit' => intdiv($total, 2) + $total % 2,
+            ];
+        });
+    }
+
+    /**
      * @param array{
      *     guest_id: int,
      *     company_id?: int|null,
@@ -44,6 +91,7 @@ class ReservationBookingService
      *     check_in: string,
      *     check_out: string,
      *     deposit_required?: int,
+     *     auto_calculate_deposit?: bool,
      *     special_requests?: string|null
      * } $reservationData
      * @param array<int, array{
@@ -77,7 +125,7 @@ class ReservationBookingService
                     ->findOrFail($reservationData['company_id']);
             }
 
-            $source = $this->reservationSource($reservationData['source'] ?? ReservationSource::WalkIn->value);
+            $source = $this->reservationSource($reservationData['source'] ?? ReservationSource::WalkIn->value, $branch);
             $status = $this->initialReservationStatus($reservationData['status'] ?? ReservationStatus::Pending->value);
             $prepared = $this->prepareRoomSelections($branch, $roomSelections, $checkIn, $checkOut);
             $preparedRooms = $prepared['prepared_rooms'];
@@ -89,10 +137,11 @@ class ReservationBookingService
                 $checkIn,
                 $checkOut,
             );
-            $discount = $this->discountAmount($promoCode, $prepared['gross_total']);
-            $this->allocateDiscount($preparedRooms, $discount, $prepared['gross_total']);
+            $discount = $this->applyPromotion($preparedRooms, $promoCode, $prepared['gross_total']);
             $totalAmount = $prepared['gross_total'] - $discount;
-            $depositRequired = max(0, (int) ($reservationData['deposit_required'] ?? 0));
+            $depositRequired = ($reservationData['auto_calculate_deposit'] ?? false)
+                ? intdiv($totalAmount, 2) + $totalAmount % 2
+                : max(0, (int) ($reservationData['deposit_required'] ?? 0));
 
             if ($depositRequired > $totalAmount) {
                 throw ValidationException::withMessages([
@@ -202,7 +251,7 @@ class ReservationBookingService
                     ->findOrFail($reservationData['company_id']);
             }
 
-            $source = $this->reservationSource($reservationData['source'] ?? null);
+            $source = $this->reservationSource($reservationData['source'] ?? null, $branch, $lockedReservation->source);
             $existingPromoCodeId = $lockedReservation->promo_code_id === null
                 ? null
                 : (int) $lockedReservation->promo_code_id;
@@ -261,8 +310,7 @@ class ReservationBookingService
                 $checkOut,
                 $existingPromoCodeId,
             );
-            $discount = $this->discountAmount($promoCode, $prepared['gross_total']);
-            $this->allocateDiscount($preparedRooms, $discount, $prepared['gross_total']);
+            $discount = $this->applyPromotion($preparedRooms, $promoCode, $prepared['gross_total']);
             $totalAmount = $prepared['gross_total'] - $discount;
             $depositRequired = max(0, (int) ($reservationData['deposit_required'] ?? 0));
 
@@ -447,6 +495,42 @@ class ReservationBookingService
             'total_adults' => $totalAdults,
             'total_children' => $totalChildren,
         ];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $preparedRooms
+     */
+    public function applyPromotion(array &$preparedRooms, ?PromoCode $promoCode, int $grossTotal): int
+    {
+        if ($promoCode === null || $promoCode->application_scope === 'whole_stay') {
+            $discount = $this->discountAmount($promoCode, $grossTotal);
+            $this->allocateDiscount($preparedRooms, $discount, $grossTotal);
+
+            return $discount;
+        }
+
+        if ($promoCode->application_scope !== 'matching_nights') {
+            throw ValidationException::withMessages(['promo_code_id' => 'This promotion has an invalid application scope.']);
+        }
+
+        $totalDiscount = 0;
+        foreach ($preparedRooms as $index => $preparedRoom) {
+            $roomDiscount = 0;
+            $discountedDates = [];
+            foreach ($preparedRoom['quote']['stay_dates'] as $stayDate) {
+                $date = $stayDate['date'];
+                $eligible = ($promoCode->valid_from === null || $date->greaterThanOrEqualTo($promoCode->valid_from->startOfDay()))
+                    && ($promoCode->valid_to === null || $date->lessThanOrEqualTo($promoCode->valid_to->startOfDay()));
+                $discount = $eligible ? $this->discountAmount($promoCode, $stayDate['amount']) : 0;
+                $roomDiscount += $discount;
+                $discountedDates[] = ['date' => $date, 'amount' => $stayDate['amount'] - $discount];
+            }
+            $totalDiscount += $roomDiscount;
+            $preparedRooms[$index]['discounted_amount'] = $preparedRoom['quote']['amount'] - $roomDiscount;
+            $preparedRooms[$index]['discounted_stay_dates'] = $discountedDates;
+        }
+
+        return $totalDiscount;
     }
 
     /**
@@ -659,22 +743,26 @@ class ReservationBookingService
     /**
      * @param  array<int, array{rate_plan: RatePlan}>  $preparedRooms
      */
-    private function resolvePromoCode(
+    public function resolvePromoCode(
         Branch $branch,
         ?int $promoCodeId,
         array $preparedRooms,
         CarbonImmutable $checkIn,
         CarbonImmutable $checkOut,
         ?int $existingPromoCodeId = null,
+        bool $lock = true,
     ): ?PromoCode {
         if ($promoCodeId === null) {
             return null;
         }
 
-        $promoCode = PromoCode::query()
-            ->where('branch_id', $branch->getKey())
-            ->lockForUpdate()
-            ->findOrFail($promoCodeId);
+        $query = PromoCode::query()->where('branch_id', $branch->getKey());
+
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        $promoCode = $query->findOrFail($promoCodeId);
 
         $ratePlanIds = array_unique(array_map(
             static fn (array $preparedRoom): int => (int) $preparedRoom['rate_plan']->getKey(),
@@ -687,14 +775,19 @@ class ReservationBookingService
             throw ValidationException::withMessages(['promo_code_id' => 'This promo code is inactive.']);
         }
 
-        if (
-            ! $isExistingPromoCode
-            && (
-                ($promoCode->valid_from !== null && $checkIn->lessThan($promoCode->valid_from->startOfDay()))
-                || ($promoCode->valid_to !== null && $checkOut->greaterThan($promoCode->valid_to->endOfDay()))
-            )
-        ) {
+        $lastStayDate = $checkOut->greaterThan($checkIn) ? $checkOut->subDay() : $checkIn;
+        $outsidePeriod = $promoCode->application_scope === 'matching_nights'
+            ? (($promoCode->valid_from !== null && $lastStayDate->lessThan($promoCode->valid_from->startOfDay()))
+                || ($promoCode->valid_to !== null && $checkIn->greaterThan($promoCode->valid_to->startOfDay())))
+            : (($promoCode->valid_from !== null && $checkIn->lessThan($promoCode->valid_from->startOfDay()))
+                || ($promoCode->valid_to !== null && $checkOut->greaterThan($promoCode->valid_to->endOfDay())));
+        if (! $isExistingPromoCode && $outsidePeriod) {
             throw ValidationException::withMessages(['promo_code_id' => 'This promo code is not valid for the selected dates.']);
+        }
+
+        if (! $isExistingPromoCode && $promoCode->book_by !== null
+            && now($branch->timezone)->toDateString() > $promoCode->book_by->toDateString()) {
+            throw ValidationException::withMessages(['promo_code_id' => 'The booking deadline for this promo code has passed.']);
         }
 
         if (
@@ -714,7 +807,7 @@ class ReservationBookingService
         return $promoCode;
     }
 
-    private function discountAmount(?PromoCode $promoCode, int $grossTotal): int
+    public function discountAmount(?PromoCode $promoCode, int $grossTotal): int
     {
         if ($promoCode === null) {
             return 0;
@@ -809,10 +902,14 @@ class ReservationBookingService
         }
     }
 
-    private function reservationSource(mixed $source): ReservationSource
+    private function reservationSource(mixed $source, Branch $branch, ?ReservationSource $existingSource = null): ReservationSource
     {
         if (! is_string($source) || ($enum = ReservationSource::tryFrom($source)) === null) {
             throw ValidationException::withMessages(['source' => 'Select a valid reservation source.']);
+        }
+
+        if ($enum !== $existingSource && ! $enum->availableFor($branch)) {
+            throw ValidationException::withMessages(['source' => 'This booking source is not configured for the current branch.']);
         }
 
         return $enum;

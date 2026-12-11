@@ -15,6 +15,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'code',
     'discount_type',
     'discount_value',
+    'application_scope',
+    'book_by',
     'valid_from',
     'valid_to',
     'usage_limit',
@@ -45,6 +47,7 @@ class PromoCode extends Model
     {
         return [
             'discount_value' => 'integer',
+            'book_by' => 'date',
             'valid_from' => 'date',
             'valid_to' => 'date',
             'usage_limit' => 'integer',

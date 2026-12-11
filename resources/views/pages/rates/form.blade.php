@@ -197,7 +197,6 @@ new #[Layout('layouts.app')] class extends Component
 
 <div class="mx-auto flex w-full max-w-4xl flex-col gap-6">
     <section class="flex flex-col gap-2">
-        <p class="text-xs font-semibold tracking-[0.16em] text-brand">PHASE 2 · ROOMS AND RATES</p>
         <h2 class="text-2xl font-semibold tracking-tight text-ink">{{ $rateId ? 'Edit seasonal rate' : 'Add seasonal rate' }}</h2>
         <p class="text-sm leading-6 text-muted">Set pricing for one room or one room category. Weekdays use ISO numbering (Monday 1 through Sunday 7).</p>
     </section>

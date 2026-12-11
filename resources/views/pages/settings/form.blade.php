@@ -102,7 +102,6 @@ new #[Layout('layouts.app')] class extends Component
 
 <div class="mx-auto flex w-full max-w-3xl flex-col gap-6">
     <section class="flex flex-col gap-2">
-        <p class="text-xs font-semibold tracking-[0.16em] text-brand">PHASE 1 · BRANCH CONFIGURATION</p>
         <h2 class="text-2xl font-semibold tracking-tight text-ink">{{ $settingId ? 'Edit branch setting' : 'Add branch setting' }}</h2>
         <p class="text-sm leading-6 text-muted">This setting belongs only to {{ $branchName }}.</p>
     </section>

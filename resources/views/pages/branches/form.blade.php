@@ -261,7 +261,6 @@ new #[Layout('layouts.app')] class extends Component
 
 <div class="mx-auto flex w-full max-w-4xl flex-col gap-6">
     <section class="flex flex-col gap-2">
-        <p class="text-xs font-semibold tracking-[0.16em] text-brand">PHASE 1 · ORGANIZATION</p>
         <h2 class="text-2xl font-semibold tracking-tight text-ink">{{ $branchId ? 'Edit current branch' : 'Add a branch' }}</h2>
         <p class="text-sm leading-6 text-muted">
             {{ $branchId ? 'Update the contact and locale details for this branch.' : 'The current administrator will be assigned to the new location with the same branch permissions.' }}

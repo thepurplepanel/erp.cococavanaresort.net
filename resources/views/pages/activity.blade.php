@@ -57,7 +57,6 @@ new #[Layout('layouts.app')] class extends Component
 
 <div class="mx-auto flex w-full max-w-7xl flex-col gap-6">
     <section class="flex flex-col gap-2">
-        <p class="text-xs font-semibold tracking-[0.16em] text-brand">PHASE 1 · GOVERNANCE</p>
         <h2 class="text-2xl font-semibold tracking-tight text-ink">Activity log</h2>
         <p class="text-sm leading-6 text-muted">Recent audited changes for {{ $branchName }}. Activity from other branches is not included.</p>
     </section>
