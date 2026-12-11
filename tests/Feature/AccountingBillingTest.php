@@ -172,6 +172,44 @@ class AccountingBillingTest extends TestCase
         $this->assertDatabaseCount('folio_items', 0);
     }
 
+    public function test_payment_void_requires_reactivating_the_original_account_after_remapping(): void
+    {
+        $this->travelTo('2026-12-10 12:00:00');
+        $branch = Branch::factory()->create(['timezone' => 'UTC', 'currency' => 'PHP']);
+        $actor = User::factory()->create();
+        $actor->branches()->attach($branch);
+        $cash = $this->financialAccount($branch, '100');
+        $bank = $this->financialAccount($branch, '101');
+        $method = $branch->paymentMethods()->create(['name' => 'Cash', 'type' => 'cash', 'is_active' => true]);
+        DB::table('payment_methods')->where('id', $method->id)->update(['accounting_account_id' => $cash]);
+        app(AccountingSetup::class)->activate($branch);
+        [$reservation] = $this->reservation($branch);
+        $folio = app(FolioService::class)->openForReservation($branch, $reservation);
+        $payments = app(PaymentService::class);
+        $payment = $payments->record($branch, $folio, $method->id, 5000, PaymentType::Deposit, null, $actor);
+        $operations = app(AccountingOperations::class);
+        $operations->mapPaymentMethod($branch, $actor, $method->id, $bank);
+        $operations->setAccountActive($branch, $actor, $cash, false);
+
+        try {
+            $operations->reconcile($branch, $actor, $cash, '2026-12-10', 5000, null);
+            $this->fail('An inactive account cannot be reconciled.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('account', $exception->errors());
+        }
+        try {
+            $payments->void($branch, $payment, 'Correction', $actor);
+            $this->fail('A payment cannot be voided while its original account is inactive.');
+        } catch (ValidationException $exception) {
+            $this->assertSame("Reactivate the payment's original financial account before voiding it.", $exception->errors()['payment'][0]);
+        }
+        $this->assertDatabaseHas('payments', ['id' => $payment->id, 'status' => 'completed']);
+        $operations->setAccountActive($branch, $actor, $cash, true);
+        $payments->void($branch, $payment, 'Correction', $actor);
+        $this->assertDatabaseHas('payments', ['id' => $payment->id, 'status' => 'voided']);
+        $this->assertSame(0, $this->balance($branch, '100'));
+    }
+
     public function test_night_audit_records_the_actor_on_automatic_journal_entries(): void
     {
         $this->travelTo('2026-12-10 12:00:00');

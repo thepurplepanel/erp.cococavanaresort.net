@@ -6,6 +6,7 @@ use App\Models\Branch;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -68,6 +69,111 @@ class AccountingOperations
             DB::table('accounting_accounts')->where('id', $accountId)->update(['name' => $name, 'updated_at' => now()]);
             $this->event($branch, $actor, 'account_renamed', ['account_id' => $accountId, 'previous_name' => $account->name, 'name' => $name]);
         }, attempts: 3);
+    }
+
+    public function deleteAccount(Branch $branch, User $actor, int $accountId): void
+    {
+        $this->member($branch, $actor);
+        DB::transaction(function () use ($branch, $actor, $accountId): void {
+            Branch::query()->lockForUpdate()->findOrFail($branch->id);
+            $account = $this->customAccount($branch, $accountId);
+            if ($this->hasAccountReferences($branch, $accountId)) {
+                throw ValidationException::withMessages(['account' => 'This account has history or linked records and cannot be deleted. Deactivate it instead.']);
+            }
+            DB::table('accounting_accounts')->where('branch_id', $branch->id)->where('id', $accountId)->delete();
+            $this->event($branch, $actor, 'account_deleted', ['account_id' => $accountId, 'code' => $account->code, 'name' => $account->name]);
+        }, attempts: 3);
+    }
+
+    public function setAccountActive(Branch $branch, User $actor, int $accountId, bool $active): void
+    {
+        $this->member($branch, $actor);
+        DB::transaction(function () use ($branch, $actor, $accountId, $active): void {
+            Branch::query()->lockForUpdate()->findOrFail($branch->id);
+            $account = $this->customAccount($branch, $accountId);
+            if ((bool) $account->is_active === $active) {
+                throw ValidationException::withMessages(['account' => 'This account is already '.($active ? 'active.' : 'inactive.')]);
+            }
+            if (! $active) {
+                if (DB::table('payment_methods')->where('branch_id', $branch->id)->where('accounting_account_id', $accountId)->exists()) {
+                    throw ValidationException::withMessages(['account' => 'Remap all linked payment methods before deactivating this account.']);
+                }
+                if ($this->accountInRequests($branch, $accountId, true)) {
+                    throw ValidationException::withMessages(['account' => 'Review pending journal requests using this account before deactivating it.']);
+                }
+                if ($this->hasOpenHrReferences($branch, $accountId)) {
+                    throw ValidationException::withMessages(['account' => 'This account is used by active payroll or employee advances and cannot be deactivated.']);
+                }
+            }
+            DB::table('accounting_accounts')->where('branch_id', $branch->id)->where('id', $accountId)
+                ->update(['is_active' => $active, 'updated_at' => now()]);
+            $this->event($branch, $actor, $active ? 'account_reactivated' : 'account_deactivated', [
+                'account_id' => $accountId, 'code' => $account->code, 'name' => $account->name,
+            ]);
+        }, attempts: 3);
+    }
+
+    private function customAccount(Branch $branch, int $accountId): object
+    {
+        $account = DB::table('accounting_accounts')->where('branch_id', $branch->id)->where('id', $accountId)->lockForUpdate()->first();
+        if ($account === null) {
+            throw ValidationException::withMessages(['account' => 'Select an account from this branch.']);
+        }
+        if (array_key_exists($account->code, AccountingSetup::SYSTEM_ACCOUNTS + AccountingSetup::DEFAULT_ACCOUNTS)) {
+            throw ValidationException::withMessages(['account' => 'Built-in accounts cannot be deleted or deactivated.']);
+        }
+
+        return $account;
+    }
+
+    private function hasAccountReferences(Branch $branch, int $accountId): bool
+    {
+        foreach (['journal_lines', 'payments', 'payment_methods', 'accounting_reconciliations'] as $table) {
+            if (DB::table($table)->where('branch_id', $branch->id)->where('accounting_account_id', $accountId)->exists()) {
+                return true;
+            }
+        }
+        if ($this->accountInRequests($branch, $accountId, false)) {
+            return true;
+        }
+        if (Schema::hasTable('hr_payroll_periods') && DB::table('hr_payroll_periods')->where('branch_id', $branch->id)
+            ->where(fn ($query) => $query->where('payroll_liability_account_id', $accountId)
+                ->orWhere('deduction_liability_account_id', $accountId)
+                ->orWhere('service_charge_liability_account_id', $accountId))->exists()) {
+            return true;
+        }
+
+        return Schema::hasTable('hr_employee_advances') && DB::table('hr_employee_advances')
+            ->where('branch_id', $branch->id)->where('receivable_account_id', $accountId)->exists();
+    }
+
+    private function hasOpenHrReferences(Branch $branch, int $accountId): bool
+    {
+        if (Schema::hasTable('hr_payroll_periods') && DB::table('hr_payroll_periods')->where('branch_id', $branch->id)
+            ->whereIn('status', ['approved', 'paid'])
+            ->where(fn ($query) => $query->where('payroll_liability_account_id', $accountId)
+                ->orWhere('deduction_liability_account_id', $accountId)
+                ->orWhere('service_charge_liability_account_id', $accountId))->exists()) {
+            return true;
+        }
+
+        return Schema::hasTable('hr_employee_advances') && DB::table('hr_employee_advances')
+            ->where('branch_id', $branch->id)->where('status', 'issued')->where('receivable_account_id', $accountId)->exists();
+    }
+
+    private function accountInRequests(Branch $branch, int $accountId, bool $pendingOnly): bool
+    {
+        $requests = DB::table('accounting_requests')->where('branch_id', $branch->id)->where('type', 'general')
+            ->when($pendingOnly, fn ($query) => $query->where('status', 'pending'))->cursor();
+        foreach ($requests as $request) {
+            foreach (json_decode($request->lines, true, 512, JSON_THROW_ON_ERROR) as $line) {
+                if ((int) $line['account_id'] === $accountId) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     public function postSimple(Branch $branch, User $actor, string $type, string $date, string $description, int $firstId, int $secondId, int $amount): void
@@ -223,8 +329,8 @@ class AccountingOperations
                 throw ValidationException::withMessages(['date' => 'Select a date from accounting activation through today.']);
             }
             $account = $this->reports->balances($branch, $date)->firstWhere('id', $accountId);
-            if ($account === null || $account->type !== 'asset' || $account->financial_kind === null) {
-                throw ValidationException::withMessages(['account' => 'Select a financial account from this branch.']);
+            if ($account === null || ! $account->is_active || $account->type !== 'asset' || $account->financial_kind === null) {
+                throw ValidationException::withMessages(['account' => 'Select an active financial account from this branch.']);
             }
             $bookBalance = (int) $account->debit - (int) $account->credit;
             if ($actual !== $bookBalance && trim((string) $explanation) === '') {

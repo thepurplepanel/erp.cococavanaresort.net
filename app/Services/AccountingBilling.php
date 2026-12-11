@@ -64,6 +64,10 @@ class AccountingBilling
         if ($payment->accounting_account_id === null) {
             throw ValidationException::withMessages(['payment' => 'This payment has no accounting account snapshot.']);
         }
+        if ($void && ! DB::table('accounting_accounts')->where('branch_id', $branch->id)
+            ->where('id', $payment->accounting_account_id)->where('is_active', true)->exists()) {
+            throw ValidationException::withMessages(['payment' => "Reactivate the payment's original financial account before voiding it."]);
+        }
         $accounts = $this->systemAccounts($branch);
         $amount = $payment->amount * ($payment->type === PaymentType::Refund ? -1 : 1) * ($void ? -1 : 1);
         $lines = [];

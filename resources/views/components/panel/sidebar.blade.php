@@ -234,6 +234,57 @@
             </div>
         @endcanany
 
+        @canany(['hr.employees.view', 'hr.payroll.view', 'hr.reports.view'])
+            <div role="group" aria-labelledby="sidebar-hr-heading">
+                <h2 id="sidebar-hr-heading" class="m-0 px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--side-muted)]">Human resources</h2>
+                <div class="space-y-1">
+                    <details id="sidebar-hr-menu" class="group" @if (request()->routeIs('hr.*')) open @endif>
+                        <summary
+                            @class([
+                                'flex w-full cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-[var(--side-ink)] transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand [&::-webkit-details-marker]:hidden',
+                                'bg-white/10 text-white' => request()->routeIs('hr.*'),
+                            ])
+                        >
+                            <span class="flex min-w-0 items-center gap-3">
+                                <x-panel.icon name="team" class="size-5 shrink-0" />
+                                <span>HR</span>
+                            </span>
+                            <x-panel.icon name="chevron-down" class="size-4 shrink-0 transition-transform group-open:rotate-180" stroke-width="1.8" />
+                        </summary>
+                        <div class="ml-4 mt-1 flex flex-col gap-1 border-l border-white/10 pl-2">
+                            @can('hr.employees.view')
+                                <a href="{{ route('hr.employees') }}" @class(['active' => request()->routeIs('hr.employees*')]) @if (request()->routeIs('hr.employees*')) aria-current="page" @endif><span>Employees</span></a>
+                                @can('hr.attendance.view')
+                                    <a href="{{ route('hr.attendance') }}" @class(['active' => request()->routeIs('hr.attendance')]) @if (request()->routeIs('hr.attendance')) aria-current="page" @endif><span>Attendance</span></a>
+                                    <a href="{{ route('hr.schedules') }}" @class(['active' => request()->routeIs('hr.schedules')]) @if (request()->routeIs('hr.schedules')) aria-current="page" @endif><span>Schedules</span></a>
+                                    <a href="{{ route('hr.holidays') }}" @class(['active' => request()->routeIs('hr.holidays')]) @if (request()->routeIs('hr.holidays')) aria-current="page" @endif><span>Holidays</span></a>
+                                @endcan
+                                @can('hr.leave.view')
+                                    <a href="{{ route('hr.leave') }}" @class(['active' => request()->routeIs('hr.leave')]) @if (request()->routeIs('hr.leave')) aria-current="page" @endif><span>Leave</span></a>
+                                @endcan
+                            @endcan
+                            @can('hr.payroll.view')
+                                <a href="{{ route('hr.payroll') }}" @class(['active' => request()->routeIs('hr.payroll*')]) @if (request()->routeIs('hr.payroll*')) aria-current="page" @endif><span>Payroll</span></a>
+                                @can('hr.employees.view')
+                                    @can('hr.bonuses.view')
+                                        <a href="{{ route('hr.bonuses') }}" @class(['active' => request()->routeIs('hr.bonuses')]) @if (request()->routeIs('hr.bonuses')) aria-current="page" @endif><span>Bonuses</span></a>
+                                    @endcan
+                                @endcan
+                            @endcan
+                            @can('hr.employees.view')
+                                @can('hr.advances.view')
+                                    <a href="{{ route('hr.advances') }}" @class(['active' => request()->routeIs('hr.advances')]) @if (request()->routeIs('hr.advances')) aria-current="page" @endif><span>Employee advances</span></a>
+                                @endcan
+                            @endcan
+                            @can('hr.reports.view')
+                                <a href="{{ route('hr.reports') }}" @class(['active' => request()->routeIs('hr.reports*')]) @if (request()->routeIs('hr.reports*')) aria-current="page" @endif><span>HR reports</span></a>
+                            @endcan
+                        </div>
+                    </details>
+                </div>
+            </div>
+        @endcanany
+
         @can('accounting.view')
             <div role="group" aria-labelledby="sidebar-accounting-heading">
                 <h2 id="sidebar-accounting-heading" class="m-0 px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--side-muted)]">Accounting</h2>

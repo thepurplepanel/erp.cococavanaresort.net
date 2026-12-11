@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Branch;
 use App\Models\User;
+use App\Services\AccountingLedger;
 use App\Services\AccountingOperations;
 use App\Services\AccountingReports;
 use App\Services\AccountingSetup;
@@ -19,6 +20,132 @@ use Tests\TestCase;
 class AccountingUiTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_custom_account_can_be_deleted_only_without_history_or_links(): void
+    {
+        $branch = Branch::factory()->create(['timezone' => 'UTC']);
+        $manager = $this->userWithPermissions($branch, ['accounting.view', 'accounting.manage']);
+        $account = DB::table('accounting_accounts')->insertGetId([
+            'branch_id' => $branch->id, 'code' => '501', 'name' => 'Unused custom expense', 'type' => 'expense',
+        ]);
+        setPermissionsTeamId($branch->id);
+
+        Livewire::actingAs($manager)->test('pages::accounting')
+            ->assertSee('Delete Unused custom expense')
+            ->call('deleteAccount', $account)->assertHasNoErrors()
+            ->assertSee('Unused account deleted.');
+
+        $this->assertDatabaseMissing('accounting_accounts', ['id' => $account]);
+        $this->assertDatabaseHas('accounting_events', ['branch_id' => $branch->id, 'event' => 'account_deleted', 'created_by' => $manager->id]);
+        setPermissionsTeamId(null);
+    }
+
+    public function test_used_account_can_be_deactivated_and_restored_without_losing_ledger_history(): void
+    {
+        $this->travelTo('2026-12-10 12:00:00');
+        $branch = Branch::factory()->create(['timezone' => 'UTC', 'currency' => 'PHP']);
+        $manager = $this->userWithPermissions($branch, ['accounting.view', 'accounting.manage']);
+        app(AccountingSetup::class)->activate($branch);
+        $expense = DB::table('accounting_accounts')->insertGetId([
+            'branch_id' => $branch->id, 'code' => '501', 'name' => 'Custom expense', 'type' => 'expense',
+        ]);
+        $equity = DB::table('accounting_accounts')->where('branch_id', $branch->id)->where('code', '3000')->value('id');
+        $entry = app(AccountingLedger::class)->post($branch, '2026-12-10', 'Expense', [
+            ['account_id' => $expense, 'debit' => 1000, 'credit' => 0],
+            ['account_id' => $equity, 'debit' => 0, 'credit' => 1000],
+        ], $manager);
+        setPermissionsTeamId($branch->id);
+
+        $page = Livewire::actingAs($manager)->test('pages::accounting')
+            ->call('deleteAccount', $expense)->assertHasErrors(['account'])
+            ->assertSee('This account has history or linked records')
+            ->call('setAccountActive', $expense, false)->assertHasNoErrors()
+            ->assertSee('Reactivate Custom expense');
+        $this->assertDatabaseHas('accounting_accounts', ['id' => $expense, 'is_active' => false]);
+        $this->assertDatabaseHas('journal_lines', ['journal_entry_id' => $entry, 'accounting_account_id' => $expense, 'debit' => 1000]);
+        $this->assertSame(1000, (int) app(AccountingReports::class)->balances($branch, '2026-12-10')->firstWhere('id', $expense)->debit);
+        Livewire::actingAs($manager)->test('pages::accounting', ['section' => 'journal'])->assertDontSee('501 · Custom expense');
+        app(AccountingLedger::class)->reverse($branch, $entry, '2026-12-10', 'Correction', $manager);
+        $page->call('setAccountActive', $expense, true)->assertHasNoErrors();
+        $this->assertDatabaseHas('accounting_accounts', ['id' => $expense, 'is_active' => true]);
+        $this->assertDatabaseHas('accounting_events', ['branch_id' => $branch->id, 'event' => 'account_deactivated']);
+        $this->assertDatabaseHas('accounting_events', ['branch_id' => $branch->id, 'event' => 'account_reactivated']);
+        setPermissionsTeamId(null);
+    }
+
+    public function test_account_lifecycle_protects_system_accounts_permissions_branches_and_payment_mappings(): void
+    {
+        $branch = Branch::factory()->create(['timezone' => 'UTC']);
+        $other = Branch::factory()->create(['timezone' => 'UTC']);
+        $manager = $this->userWithPermissions($branch, ['accounting.view', 'accounting.manage']);
+        $viewer = $this->userWithPermissions($branch, ['accounting.view']);
+        app(AccountingSetup::class)->activate($branch);
+        $system = DB::table('accounting_accounts')->where('branch_id', $branch->id)->where('code', '1100')->value('id');
+        $custom = DB::table('accounting_accounts')->insertGetId([
+            'branch_id' => $branch->id, 'code' => '101', 'name' => 'Mapped cash', 'type' => 'asset', 'financial_kind' => 'cash',
+        ]);
+        $foreign = DB::table('accounting_accounts')->insertGetId([
+            'branch_id' => $other->id, 'code' => '102', 'name' => 'Other branch', 'type' => 'expense',
+        ]);
+        $method = $branch->paymentMethods()->create(['name' => 'Cash', 'type' => 'cash', 'is_active' => true]);
+        DB::table('payment_methods')->where('id', $method->id)->update(['accounting_account_id' => $custom]);
+        setPermissionsTeamId($branch->id);
+
+        Livewire::actingAs($viewer)->test('pages::accounting')->call('deleteAccount', $custom)->assertForbidden();
+        Livewire::actingAs($manager)->test('pages::accounting')
+            ->call('deleteAccount', $system)->assertHasErrors(['account'])
+            ->call('setAccountActive', $system, false)->assertHasErrors(['account'])
+            ->call('deleteAccount', $foreign)->assertHasErrors(['account'])
+            ->call('deleteAccount', $custom)->assertHasErrors(['account'])
+            ->call('setAccountActive', $custom, false)->assertHasErrors(['account'])
+            ->assertSee('Remap all linked payment methods');
+        $this->assertDatabaseHas('accounting_accounts', ['id' => $system, 'is_active' => true]);
+        $this->assertDatabaseHas('accounting_accounts', ['id' => $custom, 'is_active' => true]);
+        $this->assertDatabaseHas('accounting_accounts', ['id' => $foreign, 'branch_id' => $other->id]);
+        setPermissionsTeamId(null);
+    }
+
+    public function test_pending_journal_and_open_payroll_prevent_account_deactivation(): void
+    {
+        $this->travelTo('2026-12-10 12:00:00');
+        $branch = Branch::factory()->create(['timezone' => 'UTC']);
+        $manager = $this->userWithPermissions($branch, ['accounting.view', 'accounting.manage']);
+        $reviewer = $this->userWithPermissions($branch, ['accounting.view', 'accounting.approve']);
+        app(AccountingSetup::class)->activate($branch);
+        $expense = DB::table('accounting_accounts')->insertGetId([
+            'branch_id' => $branch->id, 'code' => '501', 'name' => 'Pending expense', 'type' => 'expense',
+        ]);
+        $liability = DB::table('accounting_accounts')->insertGetId([
+            'branch_id' => $branch->id, 'code' => '201', 'name' => 'Payroll payable', 'type' => 'liability',
+        ]);
+        $equity = DB::table('accounting_accounts')->where('branch_id', $branch->id)->where('code', '3000')->value('id');
+        app(AccountingOperations::class)->requestGeneral($branch, $manager, '2026-12-10', 'Pending', [
+            ['account_id' => $expense, 'debit' => 1000, 'credit' => 0],
+            ['account_id' => $equity, 'debit' => 0, 'credit' => 1000],
+        ]);
+        $requestId = DB::table('accounting_requests')->where('branch_id', $branch->id)->value('id');
+        DB::table('hr_payroll_periods')->insert([
+            'branch_id' => $branch->id, 'starts_on' => '2026-12-01', 'ends_on' => '2026-12-10',
+            'status' => 'approved', 'created_by' => $manager->id, 'payroll_liability_account_id' => $liability,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        setPermissionsTeamId($branch->id);
+
+        Livewire::actingAs($manager)->test('pages::accounting')
+            ->call('deleteAccount', $expense)->assertHasErrors(['account'])
+            ->call('setAccountActive', $expense, false)->assertHasErrors(['account'])
+            ->assertSee('Review pending journal requests')
+            ->call('setAccountActive', $liability, false)->assertHasErrors(['account'])
+            ->assertSee('used by active payroll or employee advances');
+        $this->assertDatabaseHas('accounting_accounts', ['id' => $expense, 'is_active' => true]);
+        $this->assertDatabaseHas('accounting_accounts', ['id' => $liability, 'is_active' => true]);
+        app(AccountingOperations::class)->review($branch, $reviewer, $requestId, false, 'Incorrect request');
+        Livewire::actingAs($manager)->test('pages::accounting')
+            ->call('deleteAccount', $expense)->assertHasErrors(['account'])
+            ->call('setAccountActive', $expense, false)->assertHasNoErrors();
+        $this->assertDatabaseHas('accounting_accounts', ['id' => $expense, 'is_active' => false]);
+        setPermissionsTeamId(null);
+    }
 
     public function test_accounting_pages_have_separate_content_navigation_and_authorization(): void
     {
@@ -316,6 +443,107 @@ class AccountingUiTest extends TestCase
         Livewire::actingAs($actor)->test('pages::branches.form', ['branch' => $branch])
             ->set('currency', 'USD')->call('save')->assertHasErrors(['currency']);
         $this->assertSame('PHP', $branch->fresh()->currency);
+        setPermissionsTeamId(null);
+    }
+
+    public function test_financial_statements_show_totals_and_warn_when_books_do_not_balance(): void
+    {
+        $this->travelTo('2026-12-10 12:00:00');
+        $branch = Branch::factory()->create(['timezone' => 'UTC', 'currency' => 'PHP']);
+        $actor = $this->userWithPermissions($branch, ['accounting.view', 'accounting.manage']);
+        app(AccountingSetup::class)->activate($branch);
+        $ops = app(AccountingOperations::class);
+        $ops->createAccount($branch, $actor, '100', 'Cash drawer', 'asset', 'cash');
+        $ops->createAccount($branch, $actor, '050', 'Early expense', 'expense', null);
+        $ops->createAccount($branch, $actor, '051', 'Early liability', 'liability', null);
+        $ops->createAccount($branch, $actor, '9000', 'Late asset', 'asset', null);
+        $accounts = DB::table('accounting_accounts')->where('branch_id', $branch->id)->pluck('id', 'code');
+        $ledger = app(AccountingLedger::class);
+        $entry = $ledger->post($branch, '2026-12-10', 'Opening', [
+            ['account_id' => $accounts['100'], 'debit' => 10000, 'credit' => 0],
+            ['account_id' => $accounts['3000'], 'debit' => 0, 'credit' => 10000],
+        ], $actor);
+        $ops->postSimple($branch, $actor, 'expense', '2026-12-10', 'Utilities', $accounts['100'], $accounts['5100'], 2000);
+        $ops->postSimple($branch, $actor, 'income', '2026-12-10', 'Other income', $accounts['100'], $accounts['4900'], 4000);
+        $ledger->post($branch, '2026-12-10', 'Payable', [
+            ['account_id' => $accounts['100'], 'debit' => 1000, 'credit' => 0],
+            ['account_id' => $accounts['2100'], 'debit' => 0, 'credit' => 1000],
+        ], $actor);
+        $filters = ['type' => 'balance', 'from' => '2026-12-01', 'to' => '2026-12-10'];
+
+        $this->actingAs($actor)->get(route('accounting.print', $filters))->assertOk()
+            ->assertSeeText('Assets: 130.00; liabilities and equity: 130.00')
+            ->assertSeeText('Liabilities: 10.00; equity including accumulated income / loss: 120.00')
+            ->assertSeeText('Balanced')
+            ->assertSeeTextInOrder(['Late asset', 'Early liability']);
+        $csv = $this->actingAs($actor)->get(route('accounting.export', $filters))->assertOk()->streamedContent();
+        $this->assertStringContainsString('Balanced', $csv);
+        $balance = app(AccountingReports::class)->report($branch, $filters);
+        $this->assertContains('Balanced: assets equal liabilities and equity.', $balance['notes']);
+        $trial = app(AccountingReports::class)->report($branch, array_merge($filters, ['type' => 'trial']));
+        $this->assertContains('Total debit: 150.00; total credit: 150.00', $trial['notes']);
+        $this->assertContains('Balanced: debits equal credits.', $trial['notes']);
+        $income = app(AccountingReports::class)->report($branch, array_merge($filters, ['type' => 'income']));
+        $this->assertContains('Total income: 40.00; total expenses: 20.00', $income['notes']);
+        $this->assertContains('Net income: 20.00', $income['notes']);
+        $this->actingAs($actor)->get(route('accounting.print', array_merge($filters, ['type' => 'income'])))->assertOk()
+            ->assertSeeTextInOrder(['Other income', 'Early expense']);
+
+        DB::table('journal_lines')->where('journal_entry_id', $entry)->where('accounting_account_id', $accounts['100'])->update(['debit' => 10001]);
+        $this->actingAs($actor)->get(route('accounting.print', $filters))->assertOk()
+            ->assertSeeText('Out of balance: assets exceed liabilities and equity by 0.01');
+        $trial = app(AccountingReports::class)->report($branch, array_merge($filters, ['type' => 'trial']));
+        $this->assertContains('Out of balance: debits exceed credits by 0.01', $trial['notes']);
+        DB::table('journal_lines')->where('journal_entry_id', $entry)->where('accounting_account_id', $accounts['100'])->update(['debit' => 9999]);
+        $balance = app(AccountingReports::class)->report($branch, $filters);
+        $this->assertContains('Out of balance: liabilities and equity exceed assets by 0.01', $balance['notes']);
+        $trial = app(AccountingReports::class)->report($branch, array_merge($filters, ['type' => 'trial']));
+        $this->assertContains('Out of balance: credits exceed debits by 0.01', $trial['notes']);
+    }
+
+    public function test_journal_account_choices_follow_entry_kind_and_clear_previous_selections(): void
+    {
+        $branch = Branch::factory()->create(['timezone' => 'UTC']);
+        $actor = $this->userWithPermissions($branch, ['accounting.view', 'accounting.manage']);
+        app(AccountingSetup::class)->activate($branch);
+        $ops = app(AccountingOperations::class);
+        $ops->createAccount($branch, $actor, '100', 'Cash drawer', 'asset', 'cash');
+        $ops->createAccount($branch, $actor, '101', 'Equipment', 'asset', null);
+        $ops->createAccount($branch, $actor, '102', 'Bank account', 'asset', 'bank');
+        DB::table('accounting_accounts')->insert([
+            'branch_id' => $branch->id, 'code' => '599', 'name' => 'Inactive expense', 'type' => 'expense', 'is_active' => false,
+        ]);
+        $other = Branch::factory()->create();
+        DB::table('accounting_accounts')->insert([
+            'branch_id' => $other->id, 'code' => '598', 'name' => 'Other branch expense', 'type' => 'expense', 'is_active' => true,
+        ]);
+        $cash = DB::table('accounting_accounts')->where('branch_id', $branch->id)->where('code', '100')->value('id');
+        $expense = DB::table('accounting_accounts')->where('branch_id', $branch->id)->where('code', '5100')->value('id');
+        setPermissionsTeamId($branch->id);
+
+        $page = Livewire::actingAs($actor)->test('pages::accounting', ['section' => 'journal'])
+            ->assertSee('Cash drawer')->assertSee('Utilities')->assertDontSee('Other income')->assertDontSee('Equipment')
+            ->assertDontSee('Inactive expense')->assertDontSee('Other branch expense')->assertSee('Expense account');
+        preg_match('/<select[^>]*wire:model="firstAccount"[^>]*>.*?<\/select>/s', $page->html(), $firstSelect);
+        $this->assertStringContainsString('Cash drawer', $firstSelect[0]);
+        $this->assertStringNotContainsString('Utilities', $firstSelect[0]);
+        preg_match('/<select[^>]*wire:model="secondAccount"[^>]*>.*?<\/select>/s', $page->html(), $secondSelect);
+        $this->assertStringContainsString('Utilities', $secondSelect[0]);
+        $this->assertStringNotContainsString('Cash drawer', $secondSelect[0]);
+        $page->set('firstAccount', (string) $cash)->set('secondAccount', (string) $expense)
+            ->set('entryType', 'income')->assertSet('firstAccount', '')->assertSet('secondAccount', '')
+            ->assertSee('Cash drawer')->assertSee('Other income')->assertDontSee('Utilities')->assertDontSee('Equipment')
+            ->set('entryType', 'transfer')->assertSee('Cash drawer')->assertSee('Bank account')
+            ->assertDontSee('Other income')->assertDontSee('Utilities')->assertDontSee('Equipment')
+            ->set('entryType', 'general')->assertSee('Equipment')->assertSee('Utilities')->assertSee('Other income')
+            ->assertSee('label="Asset"', false)->assertSee('label="Liability"', false);
+        $page->set('entryType', 'expense')->set('firstAccount', (string) $cash)->set('secondAccount', (string) $cash)
+            ->set('amount', '10.00')->set('description', 'Invalid accounts')->call('saveEntry')->assertHasErrors(['accounts']);
+        $this->assertDatabaseCount('journal_entries', 0);
+        Livewire::actingAs($actor)->test('pages::accounting.form')
+            ->assertDontSee('Financial kind')
+            ->set('type', 'asset')->assertSee('Financial kind')->set('financialKind', 'bank')
+            ->set('type', 'expense')->assertDontSee('Financial kind')->assertSet('financialKind', '');
         setPermissionsTeamId(null);
     }
 

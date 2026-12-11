@@ -71,18 +71,31 @@ class AccountingReports
                 $rows[] = [$account->code, $account->name, $account->type, $this->money(max($balance, 0)), $this->money(max(-$balance, 0))];
             }
             $notes[] = 'Total debit: '.$this->money($totalDebit).'; total credit: '.$this->money($totalCredit);
+            $difference = $totalDebit - $totalCredit;
+            $notes[] = $difference === 0
+                ? 'Balanced: debits equal credits.'
+                : 'Out of balance: '.($difference > 0 ? 'debits exceed credits' : 'credits exceed debits').' by '.$this->money(abs($difference));
+            $notes[] = 'A balance check does not verify the accuracy or completeness of entries.';
 
             return ['headers' => ['Code', 'Account', 'Type', 'Debit', 'Credit'], 'rows' => $rows, 'notes' => $notes, 'has_more' => false];
         }
         if ($type === 'income') {
             $net = 0;
-            foreach ($accounts->whereIn('type', ['income', 'expense']) as $account) {
+            $totalIncome = 0;
+            $totalExpenses = 0;
+            foreach ($accounts->whereIn('type', ['income', 'expense'])->sortBy(fn (object $account): int => $account->type === 'income' ? 0 : 1) as $account) {
                 $value = $account->type === 'income'
                     ? (int) $account->credit - (int) $account->debit
                     : (int) $account->debit - (int) $account->credit;
+                if ($account->type === 'income') {
+                    $totalIncome += $value;
+                } else {
+                    $totalExpenses += $value;
+                }
                 $net += $account->type === 'income' ? $value : -$value;
                 $rows[] = [$account->code, $account->name, ucfirst($account->type), $this->money($value)];
             }
+            $notes[] = 'Total income: '.$this->money($totalIncome).'; total expenses: '.$this->money($totalExpenses);
             $notes[] = 'Net income: '.$this->money($net);
 
             return ['headers' => ['Code', 'Account', 'Type', 'Amount'], 'rows' => $rows, 'notes' => $notes, 'has_more' => false];
@@ -90,8 +103,14 @@ class AccountingReports
 
         $netIncome = 0;
         $assets = 0;
-        $liabilitiesAndEquity = 0;
-        foreach ($accounts as $account) {
+        $liabilities = 0;
+        $equity = 0;
+        foreach ($accounts->sortBy(fn (object $account): int => match ($account->type) {
+            'asset' => 0,
+            'liability' => 1,
+            'equity' => 2,
+            default => 3,
+        }) as $account) {
             $debitBalance = (int) $account->debit - (int) $account->credit;
             if (in_array($account->type, ['income', 'expense'], true)) {
                 $netIncome -= $debitBalance;
@@ -101,13 +120,23 @@ class AccountingReports
             $value = $account->type === 'asset' ? $debitBalance : -$debitBalance;
             if ($account->type === 'asset') {
                 $assets += $value;
-            } else {
-                $liabilitiesAndEquity += $value;
+            } elseif ($account->type === 'liability') {
+                $liabilities += $value;
+            } elseif ($account->type === 'equity') {
+                $equity += $value;
             }
             $rows[] = [$account->code, $account->name, ucfirst($account->type), $this->money($value)];
         }
         $rows[] = ['', 'Accumulated income / loss', 'Equity', $this->money($netIncome)];
-        $notes[] = 'Assets: '.$this->money($assets).'; liabilities and equity: '.$this->money($liabilitiesAndEquity + $netIncome);
+        $totalEquity = $equity + $netIncome;
+        $liabilitiesAndEquity = $liabilities + $totalEquity;
+        $notes[] = 'Assets: '.$this->money($assets).'; liabilities and equity: '.$this->money($liabilitiesAndEquity);
+        $notes[] = 'Liabilities: '.$this->money($liabilities).'; equity including accumulated income / loss: '.$this->money($totalEquity);
+        $difference = $assets - $liabilitiesAndEquity;
+        $notes[] = $difference === 0
+            ? 'Balanced: assets equal liabilities and equity.'
+            : 'Out of balance: '.($difference > 0 ? 'assets exceed liabilities and equity' : 'liabilities and equity exceed assets').' by '.$this->money(abs($difference));
+        $notes[] = 'A balance check does not verify the accuracy or completeness of entries.';
 
         return ['headers' => ['Code', 'Account', 'Type', 'Amount'], 'rows' => $rows, 'notes' => $notes, 'has_more' => false];
     }
@@ -162,7 +191,7 @@ class AccountingReports
 
         return DB::table('accounting_accounts as a')->leftJoinSub($totals, 'totals', 'totals.accounting_account_id', '=', 'a.id')
             ->where('a.branch_id', $branch->id)->orderBy('a.code')
-            ->select('a.id', 'a.code', 'a.name', 'a.type', 'a.financial_kind')
+            ->select('a.id', 'a.code', 'a.name', 'a.type', 'a.financial_kind', 'a.is_active')
             ->selectRaw('COALESCE(totals.debit, 0) as debit, COALESCE(totals.credit, 0) as credit')->get();
     }
 

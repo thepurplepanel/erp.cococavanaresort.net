@@ -10,6 +10,7 @@ use App\Models\RatePlan;
 use App\Models\Reservation;
 use App\Models\Room;
 use App\Models\User;
+use App\Services\FolioService;
 use App\Services\MoneyAmount;
 use App\Services\ReservationAvailability;
 use App\Services\ReservationBookingService;
@@ -32,6 +33,12 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
 
     public string $guestId = '';
 
+    public string $newGuestFirstName = '';
+
+    public string $newGuestLastName = '';
+
+    public string $newGuestPhone = '';
+
     public string $companyId = '';
 
     public string $promoCodeId = '';
@@ -52,6 +59,9 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
     public string $specialRequests = '';
 
     public string $currency = 'PHP';
+
+    #[Locked]
+    public ?int $estimatedTotal = null;
 
     /**
      * @var array<int, array{key: string, room_id: string, rate_plan_id: string, adults: int, children: int, infants: int}>
@@ -97,7 +107,7 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
     public array $calendarDays = [];
 
     /**
-     * @var array<int, array{id: int, name: string, code: string}>
+     * @var array<int, array{id: int, name: string, code: string, is_active: bool}>
      */
     public array $ratePlans = [];
 
@@ -211,13 +221,17 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                 }
             })
             ->orderBy('name')
-            ->get(['id', 'name', 'code'])
+            ->get(['id', 'name', 'code', 'is_active'])
             ->map(fn (RatePlan $ratePlan): array => [
                 'id' => $ratePlan->id,
                 'name' => $ratePlan->name,
                 'code' => $ratePlan->code,
+                'is_active' => (bool) $ratePlan->is_active,
             ])
             ->all();
+        if ($reservation === null) {
+            $this->roomSelections[0]['rate_plan_id'] = $this->onlyActiveRatePlanId();
+        }
         $existingPromoCodeId = $reservation?->promo_code_id;
         $this->promoCodes = $branch->promoCodes()
             ->where(function ($query) use ($existingPromoCodeId): void {
@@ -243,6 +257,38 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
         $this->calendarMonth = CarbonImmutable::parse($this->checkIn)->startOfMonth()->toDateString();
         $this->loadCalendar();
         $this->loadRoomAvailability();
+    }
+
+    public function addGuest(): void
+    {
+        $user = $this->authorizedUser();
+        abort_unless($user->can('guests.manage'), 403);
+        $branch = $this->currentBranch($user);
+        $this->newGuestFirstName = trim($this->newGuestFirstName);
+        $this->newGuestLastName = trim($this->newGuestLastName);
+        $this->newGuestPhone = trim($this->newGuestPhone);
+        $validated = $this->validate([
+            'newGuestFirstName' => ['required', 'string', 'max:100'],
+            'newGuestLastName' => ['required', 'string', 'max:100'],
+            'newGuestPhone' => ['nullable', 'string', 'max:50'],
+        ]);
+        $guest = $branch->organization->guests()->create([
+            'first_name' => $validated['newGuestFirstName'],
+            'last_name' => $validated['newGuestLastName'],
+            'phone' => $validated['newGuestPhone'] ?: null,
+        ]);
+
+        $this->guests[] = ['id' => $guest->id, 'name' => trim($guest->first_name.' '.$guest->last_name)];
+        $this->guestId = (string) $guest->id;
+        $this->reset('newGuestFirstName', 'newGuestLastName', 'newGuestPhone');
+        $this->resetErrorBag('guestId');
+    }
+
+    private function onlyActiveRatePlanId(): string
+    {
+        $activePlans = array_values(array_filter($this->ratePlans, fn (array $plan): bool => $plan['is_active']));
+
+        return count($activePlans) === 1 ? (string) $activePlans[0]['id'] : '';
     }
 
     public function updatedStayType(): void
@@ -419,7 +465,7 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
         $this->roomSelections[] = [
             'key' => (string) Str::uuid(),
             'room_id' => '',
-            'rate_plan_id' => '',
+            'rate_plan_id' => $this->onlyActiveRatePlanId(),
             'adults' => 1,
             'children' => 0,
             'infants' => 0,
@@ -440,11 +486,11 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
 
     private function updateSuggestedDeposit(): void
     {
-        if ($this->depositManuallyEdited) {
-            return;
+        $this->estimatedTotal = null;
+        if (! $this->depositManuallyEdited) {
+            $this->depositRequired = '';
         }
 
-        $this->depositRequired = '';
         $this->resetErrorBag('rooms');
         $rules = [
             'stayType' => ['required', Rule::enum(ReservationStayType::class)],
@@ -500,15 +546,21 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                 lock: false,
             );
             $total = $grossTotal - $bookingService->applyPromotion($preparedRooms, $promoCode, $grossTotal);
-            $this->depositRequired = MoneyAmount::fromMinorUnits(intdiv($total, 2) + $total % 2);
+            $this->estimatedTotal = $total;
+            if (! $this->depositManuallyEdited) {
+                $this->depositRequired = MoneyAmount::fromMinorUnits(intdiv($total, 2) + $total % 2);
+            }
         } catch (ValidationException $exception) {
             $this->addError('rooms', $exception->validator->errors()->first());
         }
     }
 
-    public function save(): void
+    public function save(bool $recordPayment = false): void
     {
         $user = $this->authorizedUser();
+        if ($recordPayment) {
+            abort_unless($user->can('billing.view') && $user->can('billing.manage'), 403);
+        }
         $branch = $this->currentBranch($user);
         $checkOutRule = $this->stayType === ReservationStayType::Day->value
             ? 'same:checkIn'
@@ -597,7 +649,12 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
         }
 
         session()->flash('status', $message);
-        $this->redirect(route('reservations'));
+        if ($recordPayment) {
+            $folio = app(FolioService::class)->openForReservation($branch, $reservation);
+            $this->redirect(route('billing.folios.show', $folio));
+        } else {
+            $this->redirect(route('reservations'));
+        }
     }
 
     private function authorizedUser(): User
@@ -632,14 +689,9 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
         @endif
     </section>
 
-    @if ($guests === [] || $rooms === [] || $ratePlans === [])
+    @if ($rooms === [] || $ratePlans === [])
         <div role="status" class="rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-sm text-ink">
-            @if ($guests === [])
-                Add a guest profile before creating a reservation.
-                @can('guests.manage')
-                    <a class="font-semibold text-brand underline" href="{{ route('guests.create') }}">Add guest</a>
-                @endif
-            @elseif ($rooms === [])
+            @if ($rooms === [])
                 Add an active, available room before creating a reservation.
             @else
                 Create an active rate plan before creating a reservation.
@@ -653,7 +705,7 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
             <section class="flex flex-col gap-4" aria-labelledby="reservation-details-title">
                 <div>
                     <h3 id="reservation-details-title" class="text-lg font-semibold text-ink">Booking details</h3>
-                    <p class="text-sm text-muted">Enter monetary values in the branch currency ({{ $currency }}).</p>
+                    <p class="text-sm text-muted">Choose an existing guest or add one, then select the stay and rooms.</p>
                 </div>
                 <div class="grid gap-4 sm:grid-cols-2">
                     <div class="flex flex-col gap-2">
@@ -667,16 +719,6 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                         @error('guestId') <p class="text-sm text-danger">{{ $message }}</p> @enderror
                     </div>
                     <div class="flex flex-col gap-2">
-                        <label for="reservation-company" class="text-sm font-medium text-ink">Company (optional)</label>
-                        <select id="reservation-company" class="phase1-input" wire:model="companyId">
-                            <option value="">No company</option>
-                            @foreach ($companies as $company)
-                                <option value="{{ $company['id'] }}">{{ $company['name'] }} · {{ ucfirst($company['type']) }}</option>
-                            @endforeach
-                        </select>
-                        @error('companyId') <p class="text-sm text-danger">{{ $message }}</p> @enderror
-                    </div>
-                    <div class="flex flex-col gap-2">
                         <label for="reservation-source" class="text-sm font-medium text-ink">Booking source</label>
                         <select id="reservation-source" class="phase1-input" wire:model="source" required>
                             @foreach ($sourceOptions as $sourceOption)
@@ -685,23 +727,61 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                         </select>
                         @error('source') <p class="text-sm text-danger">{{ $message }}</p> @enderror
                     </div>
-                    <div class="flex flex-col gap-2">
-                        <label for="reservation-promo" class="text-sm font-medium text-ink">Promotion (optional)</label>
-                        <select id="reservation-promo" class="phase1-input" wire:model.live="promoCodeId">
-                            <option value="">No promotion</option>
-                            @foreach ($promoCodes as $promoCode)
-                                <option value="{{ $promoCode['id'] }}">{{ $promoCode['code'] }}</option>
-                            @endforeach
-                        </select>
-                        @error('promoCodeId') <p class="text-sm text-danger">{{ $message }}</p> @enderror
-                    </div>
                 </div>
+                @can('guests.manage')
+                    <details class="rounded-xl border border-border bg-app p-4" @if ($errors->hasAny(['newGuestFirstName', 'newGuestLastName', 'newGuestPhone'])) open @endif>
+                        <summary class="cursor-pointer font-semibold text-ink">Add a new guest</summary>
+                        <p class="mt-2 text-sm text-muted">The guest profile is saved as soon as you select Add guest, even if you do not finish the booking.</p>
+                        <div class="mt-3 grid gap-4 sm:grid-cols-3">
+                            <label class="flex flex-col gap-2 text-sm font-medium text-ink">First name
+                                <input class="phase1-input" type="text" wire:model="newGuestFirstName" autocomplete="given-name">
+                                @error('newGuestFirstName') <span class="text-danger">{{ $message }}</span> @enderror
+                            </label>
+                            <label class="flex flex-col gap-2 text-sm font-medium text-ink">Last name
+                                <input class="phase1-input" type="text" wire:model="newGuestLastName" autocomplete="family-name">
+                                @error('newGuestLastName') <span class="text-danger">{{ $message }}</span> @enderror
+                            </label>
+                            <label class="flex flex-col gap-2 text-sm font-medium text-ink">Phone (optional)
+                                <input class="phase1-input" type="tel" wire:model="newGuestPhone" autocomplete="tel">
+                                @error('newGuestPhone') <span class="text-danger">{{ $message }}</span> @enderror
+                            </label>
+                        </div>
+                        <button class="phase1-button phase1-button-secondary mt-3" type="button" wire:click="addGuest" wire:loading.attr="disabled" wire:target="addGuest">Add guest</button>
+                    </details>
+                @else
+                    @if ($guests === [])
+                        <p class="text-sm text-muted">Ask a user with guest management permission to add a guest first.</p>
+                    @endif
+                @endcan
+                <details class="rounded-xl border border-border bg-app p-4" @if ($companyId !== '' || $promoCodeId !== '' || $errors->hasAny(['companyId', 'promoCodeId'])) open @endif>
+                    <summary class="cursor-pointer font-semibold text-ink">Company or promotion (optional)</summary>
+                    <div class="mt-3 grid gap-4 sm:grid-cols-2">
+                        <label class="flex flex-col gap-2 text-sm font-medium text-ink" for="reservation-company">Company
+                            <select id="reservation-company" class="phase1-input" wire:model="companyId">
+                                <option value="">No company</option>
+                                @foreach ($companies as $company)
+                                    <option value="{{ $company['id'] }}">{{ $company['name'] }} · {{ ucfirst($company['type']) }}</option>
+                                @endforeach
+                            </select>
+                            @error('companyId') <span class="text-danger">{{ $message }}</span> @enderror
+                        </label>
+                        <label class="flex flex-col gap-2 text-sm font-medium text-ink" for="reservation-promo">Promotion
+                            <select id="reservation-promo" class="phase1-input" wire:model.live="promoCodeId">
+                                <option value="">No promotion</option>
+                                @foreach ($promoCodes as $promoCode)
+                                    <option value="{{ $promoCode['id'] }}">{{ $promoCode['code'] }}</option>
+                                @endforeach
+                            </select>
+                            @error('promoCodeId') <span class="text-danger">{{ $message }}</span> @enderror
+                        </label>
+                    </div>
+                </details>
             </section>
 
             <section class="flex flex-col gap-4 border-t border-border pt-5" aria-labelledby="stay-details-title">
                 <div>
                     <h3 id="stay-details-title" class="text-lg font-semibold text-ink">Stay and rooms</h3>
-                    <p class="text-sm text-muted">Night stays reserve PM on arrival and AM on departure; day stays reserve both periods on one date.</p>
+                    <p class="text-sm text-muted">Choose your dates and available rooms.</p>
                 </div>
                 <div class="grid gap-4 sm:grid-cols-2">
                     <div class="flex flex-col gap-2">
@@ -727,58 +807,63 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                     @endif
                 </div>
 
-                <div class="max-w-md rounded-xl border border-border bg-app p-4">
-                    <div class="flex items-center justify-between gap-2">
-                        <button class="phase1-button phase1-button-secondary" type="button" wire:click="changeCalendarMonth(-1)" aria-label="Previous month">Previous</button>
-                        <h4 class="font-semibold text-ink">{{ \Carbon\CarbonImmutable::parse($calendarMonth)->format('F Y') }}</h4>
-                        <button class="phase1-button phase1-button-secondary" type="button" wire:click="changeCalendarMonth(1)" aria-label="Next month">Next</button>
-                    </div>
-                    <p class="mt-2 text-sm text-muted">{{ $stayType === 'day' ? 'Choose a stay date.' : ($calendarAwaitingCheckout ? 'Choose a later check-out date.' : 'Choose a check-in date, then a check-out date.') }}</p>
-                    <div class="mt-3 grid gap-1 text-center text-xs text-muted" style="grid-template-columns: repeat(7, minmax(0, 1fr));" aria-hidden="true">
-                        @foreach (['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as $weekday) <span>{{ $weekday }}</span> @endforeach
-                    </div>
-                    <div class="mt-1 grid gap-1" style="grid-template-columns: repeat(7, minmax(0, 1fr));" aria-label="Choose stay dates">
-                        @foreach ($calendarDays as $calendarDay)
-                            @php($inRange = $calendarDay['date'] >= $checkIn && $calendarDay['date'] <= $checkOut)
-                            <button wire:key="calendar-{{ $calendarDay['date'] }}" type="button"
-                                @class(['rounded-lg border border-border px-1 py-2 text-sm', 'bg-brand-soft font-semibold text-ink' => $inRange, 'text-muted' => ! $calendarDay['current_month'] || $calendarDay['disabled']])
-                                wire:click="selectCalendarDate('{{ $calendarDay['date'] }}')"
-                                aria-label="{{ $calendarDay['date'] }}" aria-pressed="{{ $calendarDay['date'] === $checkIn || $calendarDay['date'] === $checkOut ? 'true' : 'false' }}"
-                                @disabled($calendarDay['disabled'])>{{ $calendarDay['day'] }}</button>
-                        @endforeach
-                    </div>
-                </div>
-
-                <div class="rounded-xl border border-border bg-app p-4" aria-live="polite">
-                    <h4 class="font-semibold text-ink">Room availability for selected dates</h4>
-                    <p class="text-sm text-muted">Availability is checked again when saving. Rate restrictions and guest capacity are checked separately.</p>
-                    @if (! $availabilityKnown)
-                        <p class="mt-2 text-sm text-muted">Choose valid dates within a 366-day range to preview availability.</p>
-                    @else
-                        <div class="mt-3 grid gap-2 sm:grid-cols-2">
-                            @foreach ($rooms as $room)
-                                @if ($room['stay_types'] === 'both' || $room['stay_types'] === $stayType)
-                                    @php($periods = $blockedPeriods[$room['id']] ?? [])
-                                    <div wire:key="room-preview-{{ $room['id'] }}" class="rounded-lg border border-border p-3">
-                                        <p class="text-sm font-semibold text-ink">{{ $room['number'] }} · {{ $room['name'] }}</p>
-                                        <p class="text-xs text-muted">Maximum occupancy: {{ $room['max_occupancy'] }}</p>
-                                        <p class="text-xs text-muted">Base rate: {{ $currency }} {{ MoneyAmount::fromMinorUnits($room['base_rate']) }} per stay date; actual rates may differ.</p>
-                                        @if ($room['status'] !== 'available')
-                                            <p class="text-sm text-danger">Room status: {{ str_replace('_', ' ', $room['status']) }}</p>
-                                        @elseif ($periods === [])
-                                            <p class="text-sm text-ink">Available for the selected stay</p>
-                                        @else
-                                            <p class="text-sm text-danger">Unavailable: {{ implode(', ', $periods) }}</p>
-                                            @if (! empty($availableStayDates[$room['id']]))
-                                                <p class="text-sm text-muted">Available {{ $stayType === 'night' ? 'nights' : 'dates' }}: {{ implode(', ', array_slice($availableStayDates[$room['id']], 0, 10)) }}{{ count($availableStayDates[$room['id']]) > 10 ? '...' : '' }}</p>
-                                            @endif
-                                        @endif
-                                    </div>
-                                @endif
+                <details wire:ignore.self class="max-w-md rounded-xl border border-border bg-app p-4">
+                    <summary class="cursor-pointer font-semibold text-ink">Choose dates on calendar</summary>
+                    <div class="mt-3">
+                        <div class="flex items-center justify-between gap-2">
+                            <button class="phase1-button phase1-button-secondary" type="button" wire:click="changeCalendarMonth(-1)" aria-label="Previous month">Previous</button>
+                            <h4 class="font-semibold text-ink">{{ \Carbon\CarbonImmutable::parse($calendarMonth)->format('F Y') }}</h4>
+                            <button class="phase1-button phase1-button-secondary" type="button" wire:click="changeCalendarMonth(1)" aria-label="Next month">Next</button>
+                        </div>
+                        <p class="mt-2 text-sm text-muted">{{ $stayType === 'day' ? 'Choose a stay date.' : ($calendarAwaitingCheckout ? 'Choose a later check-out date.' : 'Choose a check-in date, then a check-out date.') }}</p>
+                        <div class="mt-3 grid gap-1 text-center text-xs text-muted" style="grid-template-columns: repeat(7, minmax(0, 1fr));" aria-hidden="true">
+                            @foreach (['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as $weekday) <span>{{ $weekday }}</span> @endforeach
+                        </div>
+                        <div class="mt-1 grid gap-1" style="grid-template-columns: repeat(7, minmax(0, 1fr));" aria-label="Choose stay dates">
+                            @foreach ($calendarDays as $calendarDay)
+                                @php($inRange = $calendarDay['date'] >= $checkIn && $calendarDay['date'] <= $checkOut)
+                                <button wire:key="calendar-{{ $calendarDay['date'] }}" type="button"
+                                    @class(['rounded-lg border border-border px-1 py-2 text-sm', 'bg-brand-soft font-semibold text-ink' => $inRange, 'text-muted' => ! $calendarDay['current_month'] || $calendarDay['disabled']])
+                                    wire:click="selectCalendarDate('{{ $calendarDay['date'] }}')"
+                                    aria-label="{{ $calendarDay['date'] }}" aria-pressed="{{ $calendarDay['date'] === $checkIn || $calendarDay['date'] === $checkOut ? 'true' : 'false' }}"
+                                    @disabled($calendarDay['disabled'])>{{ $calendarDay['day'] }}</button>
                             @endforeach
                         </div>
-                    @endif
-                </div>
+                    </div>
+                </details>
+
+                <details wire:ignore.self class="rounded-xl border border-border bg-app p-4">
+                    <summary class="cursor-pointer font-semibold text-ink">View room availability details</summary>
+                    <div aria-live="polite">
+                        <p class="text-sm text-muted">Availability and guest capacity are checked again when saving.</p>
+                        @if (! $availabilityKnown)
+                            <p class="mt-2 text-sm text-muted">Choose valid dates within a 366-day range to preview availability.</p>
+                        @else
+                            <div class="mt-3 grid gap-2 sm:grid-cols-2">
+                                @foreach ($rooms as $room)
+                                    @if ($room['stay_types'] === 'both' || $room['stay_types'] === $stayType)
+                                        @php($periods = $blockedPeriods[$room['id']] ?? [])
+                                        <div wire:key="room-preview-{{ $room['id'] }}" class="rounded-lg border border-border p-3">
+                                            <p class="text-sm font-semibold text-ink">{{ $room['number'] }} · {{ $room['name'] }}</p>
+                                            <p class="text-xs text-muted">Maximum occupancy: {{ $room['max_occupancy'] }}</p>
+                                            <p class="text-xs text-muted">Base rate: {{ $currency }} {{ MoneyAmount::fromMinorUnits($room['base_rate']) }} per stay date; actual rates may differ.</p>
+                                            @if ($room['status'] !== 'available')
+                                                <p class="text-sm text-danger">Room status: {{ str_replace('_', ' ', $room['status']) }}</p>
+                                            @elseif ($periods === [])
+                                                <p class="text-sm text-ink">Available for the selected stay</p>
+                                            @else
+                                                <p class="text-sm text-danger">Unavailable: {{ implode(', ', $periods) }}</p>
+                                                @if (! empty($availableStayDates[$room['id']]))
+                                                    <p class="text-sm text-muted">Available {{ $stayType === 'night' ? 'nights' : 'dates' }}: {{ implode(', ', array_slice($availableStayDates[$room['id']], 0, 10)) }}{{ count($availableStayDates[$room['id']]) > 10 ? '...' : '' }}</p>
+                                                @endif
+                                            @endif
+                                        </div>
+                                    @endif
+                                @endforeach
+                            </div>
+                        @endif
+                    </div>
+                </details>
 
                 @error('rooms')
                     <p class="text-sm text-danger">{{ $message }}</p>
@@ -806,13 +891,20 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                                 @error('roomSelections.'.$index.'.room_id') <p class="text-sm text-danger">{{ $message }}</p> @enderror
                             </div>
                             <div class="flex flex-col gap-2">
-                                <label for="reservation-rate-plan-{{ $index }}" class="text-sm font-medium text-ink">Rate plan</label>
-                                <select id="reservation-rate-plan-{{ $index }}" class="phase1-input" wire:model.live="roomSelections.{{ $index }}.rate_plan_id" required>
-                                    <option value="">Choose a rate plan</option>
-                                    @foreach ($ratePlans as $ratePlan)
-                                        <option value="{{ $ratePlan['id'] }}">{{ $ratePlan['name'] }} · {{ $ratePlan['code'] }}</option>
-                                    @endforeach
-                                </select>
+                                @php($activeRatePlans = array_values(array_filter($ratePlans, fn (array $plan): bool => $plan['is_active'])))
+                                @if (count($activeRatePlans) === 1 && $roomSelection['rate_plan_id'] === (string) $activeRatePlans[0]['id'])
+                                    <span class="text-sm font-medium text-ink">Rate</span>
+                                    <p class="phase1-input">{{ $activeRatePlans[0]['name'] }}</p>
+                                    <p class="text-sm text-muted">The only active rate is selected automatically.</p>
+                                @else
+                                    <label for="reservation-rate-plan-{{ $index }}" class="text-sm font-medium text-ink">Rate</label>
+                                    <select id="reservation-rate-plan-{{ $index }}" class="phase1-input" wire:model.live="roomSelections.{{ $index }}.rate_plan_id" required>
+                                        <option value="">Choose a rate</option>
+                                        @foreach ($ratePlans as $ratePlan)
+                                            <option value="{{ $ratePlan['id'] }}">{{ $ratePlan['name'] }} · {{ $ratePlan['code'] }}</option>
+                                        @endforeach
+                                    </select>
+                                @endif
                                 @error('roomSelections.'.$index.'.rate_plan_id') <p class="text-sm text-danger">{{ $message }}</p> @enderror
                             </div>
                             <div class="grid grid-cols-3 gap-3 sm:col-span-2">
@@ -850,6 +942,14 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
                     <h3 id="payment-notes-title" class="text-lg font-semibold text-ink">Deposit and requests</h3>
                     <p class="text-sm text-muted">Deposit required is the amount expected, not a received payment. Save the reservation to open its folio, record a down payment or full payment there, then confirm after the required amount is received.</p>
                 </div>
+                <div class="rounded-xl border border-border bg-app p-4" aria-live="polite">
+                    @if ($estimatedTotal !== null)
+                        <p class="font-semibold text-ink">Estimated room total: {{ $currency }} {{ MoneyAmount::fromMinorUnits($estimatedTotal) }}</p>
+                        <p class="text-sm text-muted">The room total and availability are checked when saving. Taxes, service charges and add-ons may be added to the folio.</p>
+                    @else
+                        <p class="text-sm text-muted">Select dates, rooms and rates to see the estimated total.</p>
+                    @endif
+                </div>
                 <div class="grid gap-4 sm:grid-cols-2">
                     <div class="flex flex-col gap-2">
                         <label for="reservation-deposit" class="text-sm font-medium text-ink">Deposit required ({{ $currency }})</label>
@@ -868,6 +968,13 @@ new #[Layout('layouts.app'), Title('New reservation')] class extends Component
             <div class="flex flex-wrap justify-end gap-3 border-t border-border pt-4">
                 <a class="phase1-button phase1-button-secondary" href="{{ route('reservations') }}">Cancel</a>
                 <button class="phase1-button phase1-button-primary" type="submit" wire:loading.attr="disabled">{{ $reservationId === null ? 'Create reservation' : 'Save changes' }}</button>
+                @if ($reservationId === null)
+                    @can('billing.view')
+                        @can('billing.manage')
+                            <button class="phase1-button phase1-button-secondary" type="button" wire:click="save(true)" wire:loading.attr="disabled">Create and record payment</button>
+                        @endcan
+                    @endcan
+                @endif
             </div>
         </form>
     @endif

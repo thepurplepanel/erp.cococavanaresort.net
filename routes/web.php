@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AccountingReportController;
 use App\Http\Controllers\BillingDocumentController;
+use App\Http\Controllers\HrReportController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\ReservationDocumentController;
 use App\Http\Middleware\SetCurrentBranch;
@@ -101,6 +102,23 @@ Route::middleware(['auth', SetCurrentBranch::class])->group(function () {
     Route::livewire('/accounting/periods', 'pages::accounting')->middleware('can:accounting.view')->name('accounting.periods');
     Route::get('/accounting/export', [AccountingReportController::class, 'export'])->middleware('can:accounting.view')->name('accounting.export');
     Route::get('/accounting/print', [AccountingReportController::class, 'print'])->middleware('can:accounting.view')->name('accounting.print');
+    Route::livewire('/hr/employees/create', 'pages::hr.employees.form')->middleware(['can:hr.employees.view', 'can:hr.employees.manage'])->name('hr.employees.create');
+    Route::livewire('/hr/employees/{employee}/edit', 'pages::hr.employees.form')->whereNumber('employee')->middleware(['can:hr.employees.view', 'can:hr.employees.manage'])->name('hr.employees.edit');
+    Route::livewire('/hr/employees/{employee}/employment', 'pages::hr.employees.employment')->whereNumber('employee')->middleware('can:hr.employees.view')->name('hr.employees.employment');
+    Route::livewire('/hr/employees/{employee}/private-details', 'pages::hr.employees.private-details')->whereNumber('employee')->middleware(['can:hr.employees.view', 'can:hr.employees.sensitive.view'])->name('hr.employees.private-details');
+    Route::livewire('/hr/employees', 'pages::hr.employees.index')->middleware('can:hr.employees.view')->name('hr.employees');
+    Route::livewire('/hr/attendance', 'pages::hr.attendance')->middleware(['can:hr.employees.view', 'can:hr.attendance.view'])->name('hr.attendance');
+    Route::livewire('/hr/schedules', 'pages::hr.schedules')->middleware(['can:hr.employees.view', 'can:hr.attendance.view'])->name('hr.schedules');
+    Route::livewire('/hr/holidays', 'pages::hr.holidays')->middleware(['can:hr.employees.view', 'can:hr.attendance.view'])->name('hr.holidays');
+    Route::livewire('/hr/leave', 'pages::hr.leave')->middleware(['can:hr.employees.view', 'can:hr.leave.view'])->name('hr.leave');
+    Route::livewire('/hr/payroll/{period}/payslips/{line}', 'pages::hr.payroll.payslip')->whereNumber(['period', 'line'])->middleware('can:hr.payroll.view')->name('hr.payroll.payslip');
+    Route::livewire('/hr/payroll/{period}', 'pages::hr.payroll.period')->whereNumber('period')->middleware('can:hr.payroll.view')->name('hr.payroll.period');
+    Route::livewire('/hr/payroll', 'pages::hr.payroll.index')->middleware('can:hr.payroll.view')->name('hr.payroll');
+    Route::livewire('/hr/advances', 'pages::hr.advances')->middleware(['can:hr.employees.view', 'can:hr.advances.view'])->name('hr.advances');
+    Route::livewire('/hr/bonuses', 'pages::hr.bonuses')->middleware(['can:hr.employees.view', 'can:hr.payroll.view', 'can:hr.bonuses.view'])->name('hr.bonuses');
+    Route::livewire('/hr/reports', 'pages::hr.reports')->middleware('can:hr.reports.view')->name('hr.reports');
+    Route::get('/hr/reports/print', [HrReportController::class, 'print'])->middleware('can:hr.reports.view')->name('hr.reports.print');
+    Route::get('/hr/reports/export', [HrReportController::class, 'export'])->middleware('can:hr.reports.view')->name('hr.reports.export');
     Route::livewire('/team/create', 'pages::team.form')->middleware('can:users.manage')->name('team.create');
     Route::livewire('/team/{member}/edit', 'pages::team.form')->middleware('can:users.manage')->name('team.edit');
     Route::livewire('/team', 'pages::team.index')->middleware('can:users.view')->name('team');

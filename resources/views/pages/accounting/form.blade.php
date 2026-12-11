@@ -56,6 +56,11 @@ new #[Layout('layouts.app'), Title('Accounting account')] class extends Componen
         $this->redirect(route('accounting'));
     }
 
+    public function updatedType(): void
+    {
+        $this->reset('financialKind');
+    }
+
     /** @return array{User, Branch} */
     private function context(): array
     {
@@ -94,14 +99,16 @@ new #[Layout('layouts.app'), Title('Accounting account')] class extends Componen
             @if ($accountId === null)
                 <label class="flex flex-col gap-2 text-sm font-medium text-ink">
                     Type
-                    <select class="phase1-input" wire:model="type"><option value="asset">Asset</option><option value="liability">Liability</option><option value="equity">Equity</option><option value="income">Income</option><option value="expense">Expense</option></select>
+                    <select class="phase1-input" wire:model.live="type"><option value="asset">Asset</option><option value="liability">Liability</option><option value="equity">Equity</option><option value="income">Income</option><option value="expense">Expense</option></select>
                     @error('type') <span class="text-danger">{{ $message }}</span> @enderror
                 </label>
-                <label class="flex flex-col gap-2 text-sm font-medium text-ink">
-                    Financial kind (assets only)
-                    <select class="phase1-input" wire:model="financialKind"><option value="">Not a financial account</option><option value="cash">Cash</option><option value="bank">Bank</option><option value="wallet">Wallet</option><option value="clearing">Card / gateway clearing</option></select>
-                    @error('financialKind') <span class="text-danger">{{ $message }}</span> @enderror
-                </label>
+                @if ($type === 'asset')
+                    <label class="flex flex-col gap-2 text-sm font-medium text-ink">
+                        Financial kind
+                        <select class="phase1-input" wire:model="financialKind"><option value="">Not a financial account</option><option value="cash">Cash</option><option value="bank">Bank</option><option value="wallet">Wallet</option><option value="clearing">Card / gateway clearing</option></select>
+                        @error('financialKind') <span class="text-danger">{{ $message }}</span> @enderror
+                    </label>
+                @endif
             @endif
             @error('account') <p role="alert" class="text-sm text-danger sm:col-span-2">{{ $message }}</p> @enderror
             <div class="flex flex-wrap gap-2 sm:col-span-2">

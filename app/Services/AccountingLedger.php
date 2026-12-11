@@ -38,19 +38,41 @@ class AccountingLedger
 
     public function reverse(Branch $branch, int $entryId, string $date, string $reason, ?User $actor): int
     {
+        return $this->reverseEntry($branch, $entryId, $date, $reason, $actor, null, null);
+    }
+
+    public function reverseHrSource(Branch $branch, int $entryId, string $date, string $reason, User $actor, string $sourceType, int $sourceId): int
+    {
+        $permission = match ($sourceType) {
+            'hr_payroll_accrual' => 'hr.payroll.approve',
+            'hr_payroll_payment' => 'hr.payroll.pay',
+            'hr_payroll_remittance' => 'hr.payroll.remit',
+            'hr_advance' => 'hr.advances.approve',
+            default => throw new AuthorizationException,
+        };
+        if ($actor->current_branch_id !== $branch->id || ! $actor->can($permission)
+            || ! $actor->branches()->whereKey($branch->id)->where('branches.is_active', true)->exists()) {
+            throw new AuthorizationException;
+        }
+
+        return $this->reverseEntry($branch, $entryId, $date, $reason, $actor, $sourceType, $sourceId);
+    }
+
+    private function reverseEntry(Branch $branch, int $entryId, string $date, string $reason, ?User $actor, ?string $sourceType, ?int $sourceId): int
+    {
         $this->assertBranchMember($branch, $actor);
         Validator::make(compact('date', 'reason'), [
             'date' => ['required', 'date_format:Y-m-d'],
             'reason' => ['required', 'string', 'max:255'],
         ])->validate();
 
-        return DB::transaction(function () use ($branch, $entryId, $date, $reason, $actor): int {
+        return DB::transaction(function () use ($branch, $entryId, $date, $reason, $actor, $sourceType, $sourceId): int {
             $lockedBranch = Branch::query()->lockForUpdate()->findOrFail($branch->getKey());
             $entry = DB::table('journal_entries')->where('branch_id', $branch->getKey())->where('id', $entryId)->first();
             if ($entry === null) {
                 throw ValidationException::withMessages(['entry' => 'Journal entry not found in this branch.']);
             }
-            if ($entry->source_type !== null) {
+            if ($entry->source_type !== $sourceType || ($sourceType !== null && (int) $entry->source_id !== $sourceId)) {
                 throw ValidationException::withMessages(['entry' => 'Correct this entry through its original billing transaction.']);
             }
             if ($entry->reverses_entry_id !== null || DB::table('journal_entries')->where('branch_id', $branch->getKey())->where('reverses_entry_id', $entryId)->exists()) {

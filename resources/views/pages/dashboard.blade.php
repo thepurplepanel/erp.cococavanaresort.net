@@ -7,6 +7,7 @@ use App\Models\Reservation;
 use App\Models\ReservationRoom;
 use App\Models\Setting;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -41,6 +42,15 @@ new #[Layout('layouts.app')] class extends Component
     public int $availableRoomsTodayCount = 0;
 
     public int $upcomingReservationCount = 0;
+
+    /** @var array<int, array{date: string, label: string, count: int}> */
+    public array $dailyArrivals = [];
+
+    public int $activeRoomCount = 0;
+
+    public int $blockedRoomsTodayCount = 0;
+
+    public int $unavailableRoomsTodayCount = 0;
 
     public bool $hasActiveBranch = false;
 
@@ -130,6 +140,7 @@ new #[Layout('layouts.app')] class extends Component
             $this->canViewReservations = true;
             $todayDate = now()->toDateString();
             $nextWeekDate = now()->addDays(7)->toDateString();
+            $afterNextWeekDate = CarbonImmutable::parse($nextWeekDate)->addDay()->toDateString();
             $activeStatuses = [
                 ReservationStatus::Pending->value,
                 ReservationStatus::Confirmed->value,
@@ -156,12 +167,42 @@ new #[Layout('layouts.app')] class extends Component
                 ->count();
             $this->upcomingReservationCount = (clone $branchReservations)
                 ->whereIn('status', $activeStatuses)
-                ->whereBetween('check_in', [$todayDate, $nextWeekDate])
+                ->where('check_in', '>=', $todayDate)
+                ->where('check_in', '<', $afterNextWeekDate)
                 ->count();
+            $arrivalsByDate = (clone $branchReservations)
+                ->whereIn('status', $activeStatuses)
+                ->where('check_in', '>=', $todayDate)
+                ->where('check_in', '<', $afterNextWeekDate)
+                ->selectRaw('date(check_in) as arrival_date, count(*) as total')
+                ->groupBy('arrival_date')
+                ->toBase()
+                ->pluck('total', 'arrival_date');
+            $startDate = CarbonImmutable::parse($todayDate);
+            for ($day = 0; $day <= 7; $day++) {
+                $date = $startDate->addDays($day);
+                $this->dailyArrivals[] = [
+                    'date' => $date->toDateString(),
+                    'label' => $date->format('D, M j'),
+                    'count' => (int) ($arrivalsByDate[$date->toDateString()] ?? 0),
+                ];
+            }
+
+            $roomsByStatus = $currentBranch->rooms()
+                ->where('is_active', true)
+                ->select('status')
+                ->selectRaw('count(*) as total')
+                ->groupBy('status')
+                ->toBase()
+                ->pluck('total', 'status');
+            $this->activeRoomCount = (int) $roomsByStatus->sum();
+            $this->unavailableRoomsTodayCount = $this->activeRoomCount - (int) ($roomsByStatus['available'] ?? 0);
+            $this->blockedRoomsTodayCount = (int) ($roomsByStatus['available'] ?? 0) - $this->availableRoomsTodayCount;
             $this->upcomingReservations = (clone $branchReservations)
                 ->with(['guest:id,first_name,last_name', 'rooms.room:id,name,number'])
                 ->whereIn('status', $activeStatuses)
-                ->whereBetween('check_in', [$todayDate, $nextWeekDate])
+                ->where('check_in', '>=', $todayDate)
+                ->where('check_in', '<', $afterNextWeekDate)
                 ->orderBy('check_in')
                 ->limit(5)
                 ->get(['id', 'code', 'guest_id', 'check_in', 'check_out', 'status'])
@@ -294,11 +335,64 @@ new #[Layout('layouts.app')] class extends Component
                 </article>
             </div>
 
+            <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <section class="flex flex-col gap-4 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-5 shadow-sm sm:p-6" aria-labelledby="arrivals-chart-title">
+                    <div>
+                        <h3 id="arrivals-chart-title" class="text-base font-semibold text-[var(--ink)]">Arrivals by day</h3>
+                        <p class="text-sm text-[var(--muted)]">Pending and confirmed bookings, today and the next 7 days</p>
+                    </div>
+                    @if ($upcomingReservationCount === 0)
+                        <p class="text-sm text-[var(--muted)]">No pending or confirmed arrivals in this period.</p>
+                    @endif
+                    <ol class="flex flex-col gap-3">
+                        @php($maxArrivals = max(1, max(array_column($dailyArrivals, 'count'))))
+                        @foreach ($dailyArrivals as $day)
+                            <li wire:key="arrival-chart-{{ $day['date'] }}" class="flex items-center gap-3" aria-label="{{ $day['label'] }}: {{ $day['count'] }} {{ \Illuminate\Support\Str::plural('arrival', $day['count']) }}">
+                                <span class="w-24 shrink-0 text-xs text-[var(--muted)]">{{ $day['label'] }}</span>
+                                <div class="w-full overflow-hidden rounded-full bg-[var(--soft)]" aria-hidden="true">
+                                    <div class="rounded-full bg-[var(--pri)]" style="height: 8px; width: {{ round($day['count'] / $maxArrivals * 100, 2) }}%"></div>
+                                </div>
+                                <span class="w-8 shrink-0 text-right text-sm font-semibold text-[var(--ink)]">{{ $day['count'] }}</span>
+                            </li>
+                        @endforeach
+                    </ol>
+                </section>
+
+                <section class="flex flex-col gap-4 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-5 shadow-sm sm:p-6" aria-labelledby="rooms-chart-title">
+                    <div>
+                        <h3 id="rooms-chart-title" class="text-base font-semibold text-[var(--ink)]">Room availability today</h3>
+                        <p class="text-sm text-[var(--muted)]">Active rooms · a block in either period makes a room unavailable for the full day</p>
+                    </div>
+                    @if ($activeRoomCount === 0)
+                        <p class="text-sm text-[var(--muted)]">No active rooms in this branch.</p>
+                    @else
+                        <p class="text-sm text-[var(--muted)]">{{ $activeRoomCount }} active {{ \Illuminate\Support\Str::plural('room', $activeRoomCount) }}</p>
+                        <ul class="flex flex-col gap-4">
+                            @foreach ([
+                                ['label' => 'Open all day', 'count' => $availableRoomsTodayCount, 'color' => 'var(--pri)'],
+                                ['label' => 'Reserved or blocked for a period', 'count' => $blockedRoomsTodayCount, 'color' => 'var(--day)'],
+                                ['label' => 'Unavailable room status', 'count' => $unavailableRoomsTodayCount, 'color' => 'var(--danger)'],
+                            ] as $roomGroup)
+                                <li wire:key="room-chart-{{ $loop->index }}" class="flex flex-col gap-1" aria-label="{{ $roomGroup['label'] }}: {{ $roomGroup['count'] }} {{ \Illuminate\Support\Str::plural('room', $roomGroup['count']) }}">
+                                    <div class="flex items-center justify-between gap-3 text-sm">
+                                        <span class="text-[var(--muted)]">{{ $roomGroup['label'] }}</span>
+                                        <span class="font-semibold text-[var(--ink)]">{{ $roomGroup['count'] }}</span>
+                                    </div>
+                                    <div class="w-full overflow-hidden rounded-full bg-[var(--soft)]" aria-hidden="true">
+                                        <div class="rounded-full" style="height: 8px; width: {{ round($roomGroup['count'] / $activeRoomCount * 100, 2) }}%; background: {{ $roomGroup['color'] }}"></div>
+                                    </div>
+                                </li>
+                            @endforeach
+                        </ul>
+                    @endif
+                </section>
+            </div>
+
             <section class="flex flex-col gap-4 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-5 shadow-sm sm:p-6" aria-labelledby="upcoming-reservations-title">
                 <div class="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
                     <div>
                         <h3 id="upcoming-reservations-title" class="text-base font-semibold text-[var(--ink)]">Upcoming bookings</h3>
-                        <p class="text-sm text-[var(--muted)]">{{ $upcomingReservationCount }} {{ \Illuminate\Support\Str::plural('reservation', $upcomingReservationCount) }} arriving in the next 7 days</p>
+                        <p class="text-sm text-[var(--muted)]">{{ $upcomingReservationCount }} {{ \Illuminate\Support\Str::plural('reservation', $upcomingReservationCount) }} arriving today and in the next 7 days</p>
                     </div>
                     <a class="text-sm font-semibold text-[var(--pri-ink)] hover:underline" href="{{ route('reservations') }}">Open booking list</a>
                 </div>
@@ -318,7 +412,7 @@ new #[Layout('layouts.app')] class extends Component
                 @empty
                     <div class="rounded-xl border border-dashed border-[var(--line)] bg-[var(--page)] px-4 py-8 text-center">
                         <p class="text-sm font-semibold text-[var(--ink)]">No upcoming arrivals</p>
-                        <p class="mt-1 text-sm text-[var(--muted)]">New bookings for the next seven days will appear here.</p>
+                        <p class="mt-1 text-sm text-[var(--muted)]">New bookings for today and the next seven days will appear here.</p>
                     </div>
                 @endforelse
             </section>

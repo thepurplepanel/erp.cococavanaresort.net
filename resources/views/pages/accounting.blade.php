@@ -76,6 +76,20 @@ new #[Layout('layouts.app'), Title('Accounting')] class extends Component
         session()->flash('status', 'Payment method mapped. Earlier payments retain their original account.');
     }
 
+    public function deleteAccount(int $id): void
+    {
+        [$user, $branch] = $this->context('accounting.manage');
+        app(AccountingOperations::class)->deleteAccount($branch, $user, $id);
+        session()->flash('status', 'Unused account deleted.');
+    }
+
+    public function setAccountActive(int $id, bool $active): void
+    {
+        [$user, $branch] = $this->context('accounting.manage');
+        app(AccountingOperations::class)->setAccountActive($branch, $user, $id, $active);
+        session()->flash('status', $active ? 'Account reactivated.' : 'Account deactivated. Its history remains in reports.');
+    }
+
     public function activate(): void
     {
         [$user, $branch] = $this->context('accounting.manage');
@@ -115,6 +129,11 @@ new #[Layout('layouts.app'), Title('Accounting')] class extends Component
             session()->flash('status', 'Entry posted.');
         }
         $this->reset('description', 'amount');
+    }
+
+    public function updatedEntryType(): void
+    {
+        $this->reset('firstAccount', 'secondAccount');
     }
 
     public function addJournalLine(): void
@@ -306,15 +325,33 @@ new #[Layout('layouts.app'), Title('Accounting')] class extends Component
         @endif
         @can('accounting.manage')
             <a class="phase1-button phase1-button-primary w-fit" href="{{ route('accounting.accounts.create') }}">Add account</a>
+            <p class="text-sm text-muted">Delete unused custom accounts. Deactivate accounts with history to keep them in reports. Built-in accounts are protected; remap linked payment methods first.</p>
         @endcan
         <div class="overflow-x-auto">
             <table class="w-full text-left text-sm">
-                <thead><tr><th class="p-2">Code</th><th class="p-2">Account</th><th class="p-2">Type</th><th class="p-2">Debit balance as of today</th>@can('accounting.manage')<th class="p-2">Actions</th>@endcan</tr></thead>
+                <thead><tr><th class="p-2">Code</th><th class="p-2">Account</th><th class="p-2">Type</th><th class="p-2">Status</th><th class="p-2">Debit balance as of today</th>@can('accounting.manage')<th class="p-2">Actions</th>@endcan</tr></thead>
                 <tbody>
                     @forelse ($this->state['accounts'] as $account)
-                        <tr wire:key="account-{{ $account->id }}"><td class="border-t border-border p-2">{{ $account->code }}</td><td class="border-t border-border p-2">{{ $account->name }}</td><td class="border-t border-border p-2">{{ $account->financial_kind ?: $account->type }}</td><td class="border-t border-border p-2">{{ MoneyAmount::fromMinorUnits((int) $account->debit - (int) $account->credit) }}</td>@can('accounting.manage')<td class="border-t border-border p-2"><a class="phase1-button phase1-button-secondary" href="{{ route('accounting.accounts.edit', $account->id) }}" aria-label="Edit {{ $account->name }}">Edit</a></td>@endcan</tr>
+                        <tr wire:key="account-{{ $account->id }}">
+                            <td class="border-t border-border p-2">{{ $account->code }}</td>
+                            <td class="border-t border-border p-2">{{ $account->name }}</td>
+                            <td class="border-t border-border p-2">{{ $account->financial_kind ?: $account->type }}</td>
+                            <td class="border-t border-border p-2">{{ $account->is_active ? 'Active' : 'Inactive' }}</td>
+                            <td class="border-t border-border p-2">{{ MoneyAmount::fromMinorUnits((int) $account->debit - (int) $account->credit) }}</td>
+                            @can('accounting.manage')
+                                <td class="border-t border-border p-2">
+                                    <div class="flex flex-wrap gap-2">
+                                        <a class="phase1-button phase1-button-secondary" href="{{ route('accounting.accounts.edit', $account->id) }}" aria-label="Edit {{ $account->name }}">Edit</a>
+                                        @if (! array_key_exists($account->code, AccountingSetup::SYSTEM_ACCOUNTS + AccountingSetup::DEFAULT_ACCOUNTS))
+                                            <button type="button" class="phase1-button phase1-button-secondary" wire:click="setAccountActive({{ $account->id }}, {{ $account->is_active ? 'false' : 'true' }})" wire:loading.attr="disabled" wire:confirm="{{ $account->is_active ? 'Deactivate this account? It cannot be used for new transactions.' : 'Reactivate this account?' }}" aria-label="{{ $account->is_active ? 'Deactivate' : 'Reactivate' }} {{ $account->name }}">{{ $account->is_active ? 'Deactivate' : 'Reactivate' }}</button>
+                                            <button type="button" class="phase1-button phase1-button-secondary" wire:click="deleteAccount({{ $account->id }})" wire:loading.attr="disabled" wire:confirm="Delete this unused account? This cannot be undone." aria-label="Delete {{ $account->name }}">Delete</button>
+                                        @endif
+                                    </div>
+                                </td>
+                            @endcan
+                        </tr>
                     @empty
-                        <tr><td class="p-2 text-muted" colspan="{{ auth()->user()->can('accounting.manage') ? 5 : 4 }}">No accounts yet.</td></tr>
+                        <tr><td class="p-2 text-muted" colspan="{{ auth()->user()->can('accounting.manage') ? 6 : 5 }}">No accounts yet.</td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -322,7 +359,7 @@ new #[Layout('layouts.app'), Title('Accounting')] class extends Component
         @can('accounting.manage')
             <form wire:submit="mapMethod" class="flex flex-wrap items-end gap-3">
                 <label class="text-sm">Payment method <select class="phase1-input block" wire:model="methodId" required><option value="">Select</option>@foreach ($this->state['methods'] as $method)<option value="{{ $method->id }}" wire:key="method-{{ $method->id }}">{{ $method->name }}{{ $method->is_active ? '' : ' (inactive)' }}</option>@endforeach</select></label>
-                <label class="text-sm">Financial account <select class="phase1-input block" wire:model="mappingAccountId" required><option value="">Select</option>@foreach ($this->state['accounts']->whereNotNull('financial_kind') as $account)<option value="{{ $account->id }}" wire:key="map-account-{{ $account->id }}">{{ $account->code }} · {{ $account->name }}</option>@endforeach</select></label>
+                <label class="text-sm">Financial account <select class="phase1-input block" wire:model="mappingAccountId" required><option value="">Select</option>@foreach ($this->state['accounts']->where('is_active', true)->where('type', 'asset')->whereNotNull('financial_kind') as $account)<option value="{{ $account->id }}" wire:key="map-account-{{ $account->id }}">{{ $account->code }} · {{ $account->name }}</option>@endforeach</select></label>
                 <button class="phase1-button phase1-button-secondary" type="submit" wire:loading.attr="disabled">Map method</button>
             </form>
             <p class="text-sm text-muted">Mappings: @forelse ($this->state['methods'] as $method) {{ $method->name }} → {{ $this->state['accounts']->firstWhere('id', $method->accounting_account_id)?->name ?? 'unmapped' }}{{ $loop->last ? '' : '; ' }} @empty none @endforelse</p>
@@ -349,7 +386,7 @@ new #[Layout('layouts.app'), Title('Accounting')] class extends Component
                         <div class="flex flex-col gap-3 sm:col-span-2 lg:col-span-3">
                             @foreach ($journalLines as $index => $line)
                                 <div class="grid gap-3 sm:grid-cols-3" wire:key="journal-line-{{ $index }}">
-                                    <label class="text-sm">Account <select class="phase1-input w-full" wire:model="journalLines.{{ $index }}.account_id" required><option value="">Select</option>@foreach ($this->state['accounts'] as $account)<option value="{{ $account->id }}" wire:key="journal-{{ $index }}-account-{{ $account->id }}">{{ $account->code }} · {{ $account->name }}</option>@endforeach</select></label>
+                                    <label class="text-sm">Account <select class="phase1-input w-full" wire:model="journalLines.{{ $index }}.account_id" required><option value="">Select</option>@foreach (['asset' => 'Asset', 'liability' => 'Liability', 'equity' => 'Equity', 'income' => 'Income', 'expense' => 'Expense'] as $type => $label)<optgroup label="{{ $label }}">@foreach ($this->state['accounts']->where('is_active', true)->where('type', $type) as $account)<option value="{{ $account->id }}" wire:key="journal-{{ $index }}-account-{{ $account->id }}">{{ $account->code }} · {{ $account->name }}</option>@endforeach</optgroup>@endforeach</select></label>
                                     <label class="text-sm">Debit <input class="phase1-input w-full" inputmode="decimal" wire:model="journalLines.{{ $index }}.debit"></label>
                                     <label class="text-sm">Credit <input class="phase1-input w-full" inputmode="decimal" wire:model="journalLines.{{ $index }}.credit"></label>
                                 </div>
@@ -357,9 +394,15 @@ new #[Layout('layouts.app'), Title('Accounting')] class extends Component
                             <div class="flex gap-2"><button type="button" class="phase1-button phase1-button-secondary" wire:click="addJournalLine">Add line</button><button type="button" class="phase1-button phase1-button-secondary" wire:click="removeJournalLine" @disabled(count($journalLines) <= 2)>Remove last line</button></div>
                         </div>
                     @else
+                        @php
+                            $financialAccounts = $this->state['accounts']->where('is_active', true)->where('type', 'asset')->whereNotNull('financial_kind');
+                            $destinationAccounts = $entryType === 'transfer'
+                                ? $financialAccounts
+                                : $this->state['accounts']->where('is_active', true)->where('type', $entryType);
+                        @endphp
                         <label class="text-sm">Amount <input class="phase1-input w-full" inputmode="decimal" wire:model="amount" required></label>
-                        <label class="text-sm">Financial / source account <select class="phase1-input w-full" wire:model="firstAccount" required><option value="">Select</option>@foreach ($this->state['accounts'] as $account)<option value="{{ $account->id }}" wire:key="first-{{ $account->id }}">{{ $account->code }} · {{ $account->name }}</option>@endforeach</select></label>
-                        <label class="text-sm">Other / destination account <select class="phase1-input w-full" wire:model="secondAccount" required><option value="">Select</option>@foreach ($this->state['accounts'] as $account)<option value="{{ $account->id }}" wire:key="second-{{ $account->id }}">{{ $account->code }} · {{ $account->name }}</option>@endforeach</select></label>
+                        <label class="text-sm">{{ $entryType === 'transfer' ? 'Source financial account' : 'Financial account' }} <select class="phase1-input w-full" wire:model="firstAccount" wire:key="first-account-{{ $entryType }}" required><option value="">Select</option>@foreach ($financialAccounts as $account)<option value="{{ $account->id }}" wire:key="first-{{ $account->id }}">{{ $account->code }} · {{ $account->name }}</option>@endforeach</select></label>
+                        <label class="text-sm">{{ match ($entryType) { 'income' => 'Income account', 'expense' => 'Expense account', 'transfer' => 'Destination financial account', default => 'Account' } }} <select class="phase1-input w-full" wire:model="secondAccount" wire:key="second-account-{{ $entryType }}" required><option value="">Select</option>@foreach ($destinationAccounts as $account)<option value="{{ $account->id }}" wire:key="second-{{ $account->id }}">{{ $account->code }} · {{ $account->name }}</option>@endforeach</select></label>
                     @endif
                     <button class="phase1-button phase1-button-primary w-fit" type="submit" wire:loading.attr="disabled">{{ $entryType === 'general' ? 'Request approval' : 'Post entry' }}</button>
                 </form>
@@ -402,7 +445,7 @@ new #[Layout('layouts.app'), Title('Accounting')] class extends Component
             <p class="text-sm text-muted">Compare counted cash or a statement balance with the book balance at the selected date. Differences require an explanation; reconciliation does not post an adjustment. A later backdated entry can change the current book balance.</p>
             @can('accounting.manage')
                 <form wire:submit="reconcile" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <label class="text-sm">Financial account <select class="phase1-input w-full" wire:model="reconcileAccount" required><option value="">Select</option>@foreach ($this->state['accounts']->whereNotNull('financial_kind') as $account)<option value="{{ $account->id }}" wire:key="reconcile-account-{{ $account->id }}">{{ $account->code }} · {{ $account->name }}</option>@endforeach</select></label>
+                    <label class="text-sm">Financial account <select class="phase1-input w-full" wire:model="reconcileAccount" required><option value="">Select</option>@foreach ($this->state['accounts']->where('is_active', true)->where('type', 'asset')->whereNotNull('financial_kind') as $account)<option value="{{ $account->id }}" wire:key="reconcile-account-{{ $account->id }}">{{ $account->code }} · {{ $account->name }}</option>@endforeach</select></label>
                     <label class="text-sm">As of <input class="phase1-input w-full" type="date" wire:model="reconcileDate" required></label>
                     <label class="text-sm">Count / statement balance <input class="phase1-input w-full" inputmode="decimal" wire:model="actualBalance" required></label>
                     <label class="text-sm">Explanation <input class="phase1-input w-full" wire:model="explanation" maxlength="255"></label>
@@ -427,7 +470,7 @@ new #[Layout('layouts.app'), Title('Accounting')] class extends Component
                 <a class="phase1-button phase1-button-secondary" href="{{ route('accounting.print', array_merge($applied, ['page' => $ledgerPage])) }}">Print {{ $applied['type'] === 'ledger' ? 'this page' : '' }}</a>
                 <a class="phase1-button phase1-button-secondary" href="{{ route('accounting.export', $applied) }}">Export CSV</a>
             </form>
-            @foreach ($this->state['report']['notes'] as $note) <p class="text-sm font-semibold">{{ $note }}</p> @endforeach
+            @foreach ($this->state['report']['notes'] as $note) <p @class(['text-sm font-semibold', 'text-danger' => str_starts_with($note, 'Out of balance:')])>{{ $note }}</p> @endforeach
             <div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead><tr>@foreach ($this->state['report']['headers'] as $header)<th class="border-b border-border p-2">{{ $header }}</th>@endforeach</tr></thead><tbody>
                 @forelse ($this->state['report']['rows'] as $index => $row)<tr wire:key="statement-row-{{ $index }}">@foreach ($row as $cell)<td class="border-b border-border p-2">{{ $cell }}</td>@endforeach</tr>@empty<tr><td class="p-2 text-muted" colspan="{{ count($this->state['report']['headers']) }}">No matching records.</td></tr>@endforelse
             </tbody></table></div>

@@ -23,6 +23,7 @@ use App\Models\Reservation;
 use App\Models\Room;
 use App\Models\RoomBlock;
 use App\Models\User;
+use App\Services\AccountingSetup;
 use App\Services\FolioService;
 use App\Services\PaymentService;
 use App\Services\ReservationAvailability;
@@ -31,6 +32,7 @@ use Carbon\CarbonImmutable;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -501,6 +503,97 @@ class PhaseThreeReservationTest extends TestCase
         } catch (ModelNotFoundException) {
             $this->assertDatabaseCount('reservations', 0);
         }
+    }
+
+    public function test_booking_can_add_a_guest_select_the_only_rate_and_record_an_accounted_deposit(): void
+    {
+        $this->travelTo('2026-12-10 12:00:00');
+        $branch = Branch::factory()->create(['timezone' => 'UTC', 'currency' => 'PHP']);
+        $user = $this->userWithPermissions($branch, ['reservations.manage', 'guests.manage', 'billing.view', 'billing.manage']);
+        $room = Room::factory()->create(['branch_id' => $branch->id, 'base_rate' => 10_000]);
+        $plan = RatePlan::factory()->create(['branch_id' => $branch->id, 'is_active' => true]);
+        $cash = DB::table('accounting_accounts')->insertGetId([
+            'branch_id' => $branch->id, 'code' => '100', 'name' => 'Cash', 'type' => 'asset',
+            'financial_kind' => 'cash', 'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $method = $branch->paymentMethods()->create(['name' => 'Cash', 'type' => 'cash', 'is_active' => true]);
+        DB::table('payment_methods')->where('id', $method->id)->update(['accounting_account_id' => $cash]);
+        app(AccountingSetup::class)->activate($branch);
+        setPermissionsTeamId($branch->id);
+
+        $form = Livewire::actingAs($user)->test('pages::reservations.form')
+            ->assertSee('Add a new guest')
+            ->assertSet('roomSelections.0.rate_plan_id', (string) $plan->id)
+            ->set('newGuestFirstName', 'Alex')
+            ->set('newGuestLastName', 'Guest')
+            ->set('newGuestPhone', '123456')
+            ->call('addGuest')
+            ->assertHasNoErrors();
+        $guest = Guest::query()->where('organization_id', $branch->organization_id)->sole();
+        $form->assertSet('guestId', (string) $guest->id)
+            ->set('roomSelections.0.room_id', (string) $room->id)
+            ->assertSee('Estimated room total: PHP 100.00')
+            ->assertSet('depositRequired', '50.00')
+            ->call('save', true)->assertHasNoErrors();
+
+        $reservation = $branch->reservations()->sole();
+        $this->assertSame($guest->id, $reservation->guest_id);
+        $this->assertSame('123456', $guest->phone);
+        $this->assertSame(10_000, $reservation->total_amount);
+        $folio = $branch->folios()->where('reservation_id', $reservation->id)->sole();
+        $form->assertRedirect(route('billing.folios.show', $folio));
+        $payment = app(PaymentService::class)->record($branch, $folio, $method->id, 5_000, PaymentType::Deposit, null, $user);
+        $this->assertDatabaseHas('journal_entries', ['branch_id' => $branch->id, 'source_type' => 'payment', 'source_id' => $payment->id]);
+        $this->assertDatabaseHas('journal_lines', ['branch_id' => $branch->id, 'accounting_account_id' => $cash, 'debit' => 5_000]);
+        setPermissionsTeamId(null);
+    }
+
+    public function test_adding_a_guest_requires_guest_management_permission_and_valid_names(): void
+    {
+        $branch = Branch::factory()->create();
+        $user = $this->userWithPermissions($branch, ['reservations.manage', 'guests.manage']);
+        $restricted = $this->userWithPermissions($branch, ['reservations.manage']);
+        Room::factory()->create(['branch_id' => $branch->id]);
+        RatePlan::factory()->create(['branch_id' => $branch->id]);
+        setPermissionsTeamId($branch->id);
+
+        Livewire::actingAs($user)->test('pages::reservations.form')
+            ->set('newGuestFirstName', '  ')
+            ->call('addGuest')
+            ->assertHasErrors(['newGuestFirstName', 'newGuestLastName']);
+        Livewire::actingAs($restricted)->test('pages::reservations.form')
+            ->set('newGuestFirstName', 'Alex')
+            ->set('newGuestLastName', 'Guest')
+            ->call('addGuest')->assertForbidden();
+        Livewire::actingAs($restricted)->test('pages::reservations.form')
+            ->call('save', true)->assertForbidden();
+        $this->assertDatabaseCount('guests', 0);
+        setPermissionsTeamId(null);
+    }
+
+    public function test_booking_requires_a_choice_between_multiple_rates_and_keeps_a_manual_deposit(): void
+    {
+        $this->travelTo('2026-12-10 12:00:00');
+        [$branch] = $this->branchWithGuest();
+        $user = $this->userWithPermissions($branch, ['reservations.manage']);
+        $room = Room::factory()->create(['branch_id' => $branch->id, 'base_rate' => 10_000]);
+        $plan = RatePlan::factory()->create(['branch_id' => $branch->id, 'is_active' => true]);
+        RatePlan::factory()->create(['branch_id' => $branch->id, 'is_active' => true]);
+        setPermissionsTeamId($branch->id);
+
+        Livewire::actingAs($user)->test('pages::reservations.form')
+            ->assertSet('roomSelections.0.rate_plan_id', '')
+            ->set('roomSelections.0.room_id', (string) $room->id)
+            ->set('roomSelections.0.rate_plan_id', (string) $plan->id)
+            ->assertSee('Estimated room total: PHP 100.00')
+            ->set('depositRequired', '25.00')
+            ->set('checkOut', '2026-12-12')
+            ->assertSee('Estimated room total: PHP 200.00')
+            ->assertSet('depositRequired', '25.00')
+            ->call('addRoom')
+            ->assertSet('roomSelections.1.rate_plan_id', '')
+            ->assertDontSee('Estimated room total: PHP 200.00');
+        setPermissionsTeamId(null);
     }
 
     public function test_reservation_form_shows_period_conflicts_for_the_selected_dates(): void
